@@ -44,7 +44,7 @@ cd backend
 
 ### **Phase 0 & Phase 2: Real Blinkit Adapter**
 - Extracted endpoints and session patterns directly from real network traffic (`https://blinkit.com/v1/layout/product/{product_id}`).
-- Uses `curl_cffi` Chrome TLS impersonation (`chrome120`) to bypass bot challenge gates.
+- Uses `curl_cffi` Chrome TLS impersonation (`impersonate="chrome"`) to bypass bot challenge gates.
 - Coordinates injected dynamically into headers and session cookies (`gr_1_lat`, `gr_1_lon`, `lat`, `lon`).
 - Maps responses into four distinct states: `IN_STOCK`, `OUT_OF_STOCK`, `NOT_SERVICEABLE`, `ERROR`.
 - Extracts `merchant_id` (dark store ID), `inventory`, `price`, `mrp`, and product name.
