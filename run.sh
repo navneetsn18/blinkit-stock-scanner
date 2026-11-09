@@ -31,12 +31,12 @@ pip install -q -r "$BACKEND_DIR/requirements.txt"
 # 5. Run the server
 echo ""
 echo "🚀 Starting Blinkit Stock Scanner..."
-echo "   Mode: MOCK (fake Delhi stores)"
 echo "   URL:  http://127.0.0.1:8000"
+echo "   (Set USE_MOCK_ADAPTER=false in .env to use live Blinkit API)"
 echo ""
 echo "   Press Ctrl+C to stop."
 echo ""
 
 cd "$BACKEND_DIR"
-USE_MOCK_ADAPTER=${USE_MOCK_ADAPTER:-true} "$VENV_DIR/bin/python3" -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
+"$VENV_DIR/bin/python3" -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 
