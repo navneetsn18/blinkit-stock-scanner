@@ -129,14 +129,14 @@ class BlinkitAdapter(BaseAdapter):
     async def _send_post(self, url: str, headers: dict) -> tuple:
         if HAS_CURL_CFFI:
             def _req():
-                resp = cffi_requests.post(url, headers=headers, json={}, impersonate="chrome120", timeout=12)
+                resp = cffi_requests.post(url, headers=headers, data=b"", impersonate="chrome120", timeout=12)
                 try:
                     return resp.json(), resp.status_code
                 except Exception:
                     return None, resp.status_code
             return await asyncio.to_thread(_req)
         else:
-            resp = await self._client.post(url, headers=headers, json={})
+            resp = await self._client.post(url, headers=headers, content=b"")
             try:
                 return resp.json(), resp.status_code
             except Exception:
