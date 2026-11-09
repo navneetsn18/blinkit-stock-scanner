@@ -73,6 +73,7 @@ class ScanOrchestrator:
         self._task: Optional[asyncio.Task] = None
         self._in_stock_count = 0
         self._error_count = 0
+        self._resolved_product_name: Optional[str] = None
 
     def pause(self):
         self._paused = True
@@ -130,6 +131,9 @@ class ScanOrchestrator:
                             "idx": -1,
                         })
                         now = now_iso()
+                        if res.product_name and not self._resolved_product_name:
+                            self._resolved_product_name = res.product_name
+
                         if res.status == BlockStatus.IN_STOCK:
                             self._in_stock_count += 1
                             s_info = await self._store_registry.record(
@@ -146,6 +150,7 @@ class ScanOrchestrator:
                                 "scan_id": self.scan_id,
                                 "store_id": res.store_id or store["store_id"],
                                 "store_name": res.store_name or store["name"],
+                                "product_name": res.product_name or self._resolved_product_name,
                                 "centroid_lat": s_info["centroid_lat"],
                                 "centroid_lon": s_info["centroid_lon"],
                                 "best_lat": store["best_lat"],
@@ -174,6 +179,7 @@ class ScanOrchestrator:
                                     "scan_id": self.scan_id,
                                     "status": final_status,
                                     "in_stock_count": self._in_stock_count,
+                                    "product_name": self._resolved_product_name or self.product_query,
                                     "stores": self._store_registry.get_all(),
                                     "cache_hit": True,
                                 })
@@ -198,11 +204,21 @@ class ScanOrchestrator:
                         "cooldown_remaining": status["cooldown_remaining"],
                     })
 
-                self._emit("block_start", {"scan_id": self.scan_id, "idx": block["idx"]})
+                self._emit("block_start", {
+                    "scan_id": self.scan_id,
+                    "idx": block["idx"],
+                    "lat": block["center_lat"],
+                    "lon": block["center_lon"],
+                    "dist_km": block.get("dist_km", 0),
+                    "total": len(all_blocks),
+                    "done": done,
+                })
                 await update_block(self.scan_id, block["idx"], {"status": "CHECKING"})
 
                 result = await self._check_with_retry(block)
                 now = now_iso()
+                if result.product_name and not self._resolved_product_name:
+                    self._resolved_product_name = result.product_name
 
                 is_rate_error = result.status == BlockStatus.ERROR and (
                     "429" in (result.error_message or "") or "403" in (result.error_message or "")
@@ -231,6 +247,7 @@ class ScanOrchestrator:
                         "scan_id": self.scan_id,
                         "store_id": result.store_id,
                         "store_name": result.store_name,
+                        "product_name": result.product_name or self._resolved_product_name,
                         "centroid_lat": store["centroid_lat"],
                         "centroid_lon": store["centroid_lon"],
                         "best_lat": store["best_lat"],
@@ -270,9 +287,13 @@ class ScanOrchestrator:
                 self._emit("block_result", {
                     "scan_id": self.scan_id,
                     "idx": block["idx"],
+                    "lat": block["center_lat"],
+                    "lon": block["center_lon"],
+                    "dist_km": block.get("dist_km", 0),
                     "status": result.status.value,
                     "store_id": result.store_id,
                     "store_name": result.store_name,
+                    "product_name": result.product_name or self._resolved_product_name,
                     "price": result.price,
                     "done": done,
                     "total": len(all_blocks),
@@ -301,6 +322,7 @@ class ScanOrchestrator:
                 "scan_id": self.scan_id,
                 "status": final_status,
                 "in_stock_count": self._in_stock_count,
+                "product_name": self._resolved_product_name or self.product_query,
                 "stores": self._store_registry.get_all(),
             })
 

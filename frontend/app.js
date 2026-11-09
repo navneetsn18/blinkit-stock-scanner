@@ -21,6 +21,19 @@ let errorCount = 0;
 let results = [];           // in-stock store entries
 let isRunning = false;
 let isPaused = false;
+let resolvedProductName = null;
+let currentProductQuery = null;
+
+function setResolvedProductName(name) {
+  if (!name || name === resolvedProductName) return;
+  resolvedProductName = name;
+  const banner = document.getElementById('product-identified-banner');
+  const label = document.getElementById('product-identified-name');
+  if (banner && label) {
+    label.innerHTML = `Identified: <b>${name}</b>`;
+    banner.classList.remove('hidden');
+  }
+}
 
 // ── Map setup ─────────────────────────────────────────────
 const map = L.map('map', {
@@ -39,10 +52,10 @@ setTimeout(() => map.invalidateSize(), 250);
 // ── Block colors ─────────────────────────────────────────
 const BLOCK_COLORS = {
   QUEUED: '#334155',
-  CHECKING: '#fbbf24',
-  IN_STOCK: '#22c55e',
-  OUT_OF_STOCK: '#ef4444',
-  NOT_SERVICEABLE: '#475569',
+  CHECKING: '#ffd000',        // Scanning / checking (bright gold)
+  IN_STOCK: '#22c55e',        // Found (bright green)
+  OUT_OF_STOCK: '#ef4444',    // Not found (bold red)
+  NOT_SERVICEABLE: '#ef4444', // Not found (bold red)
   ERROR: '#f97316',
 };
 
@@ -161,6 +174,8 @@ async function startScan() {
   // Clear previous state
   clearScanUI();
   isRunning = true; isPaused = false;
+  currentProductQuery = product;
+  resolvedProductName = null;
   scanStartTime = Date.now();
   setControls('running');
 
@@ -225,8 +240,17 @@ function subscribeToEvents(scanId) {
   });
 
   eventSource.addEventListener('block_start', (e) => {
-    const { idx } = JSON.parse(e.data);
-    updateBlock(idx, 'CHECKING');
+    const d = JSON.parse(e.data);
+    updateBlock(d.idx, 'CHECKING');
+    const blockNum = d.idx + 1;
+    const total = d.total || totalBlocks;
+    const distStr = (d.dist_km !== undefined) ? `(${d.dist_km.toFixed(1)} km)` : '';
+    const coordsStr = (d.lat && d.lon) ? `at [${d.lat.toFixed(4)}, ${d.lon.toFixed(4)}]` : '';
+    
+    // Explicit console.log as requested
+    console.log(`%c[Scanning Block ${blockNum}/${total}]%c Checking ${coordsStr} ${distStr}...`, 'color:#ffd000;font-weight:bold', 'color:#e2e8f0');
+    
+    setStatus(`🔍 Scanning block ${blockNum}/${total} ${coordsStr} ${distStr}...`);
   });
 
   eventSource.addEventListener('block_result', (e) => {
@@ -237,10 +261,27 @@ function subscribeToEvents(scanId) {
     errorCount = d.error_count;
     updateProgress();
     logDebug(d);
+
+    if (d.product_name) {
+      setResolvedProductName(d.product_name);
+    }
+
+    const blockNum = d.idx + 1;
+    const total = d.total || totalBlocks;
+    const isFound = (d.status === 'IN_STOCK');
+    const statusColor = isFound ? '#22c55e' : '#ef4444';
+    const statusIcon = isFound ? '✔ IN STOCK' : '✘ NOT FOUND';
+    const storeInfo = d.store_name ? `| Store: ${d.store_name}` : (d.store_id ? `| Store: #${d.store_id}` : '');
+    const priceInfo = d.price ? `| Price: ₹${d.price}` : '';
+    const prodInfo = (d.product_name || resolvedProductName) ? `| Product: ${d.product_name || resolvedProductName}` : '';
+
+    // Explicit console.log as requested
+    console.log(`%c[Block ${blockNum}/${total}] ${statusIcon}%c ${storeInfo} ${priceInfo} ${prodInfo}`, `color:${statusColor};font-weight:bold`, 'color:#cbd5e1');
   });
 
   eventSource.addEventListener('store_found', (e) => {
     const d = JSON.parse(e.data);
+    if (d.product_name) setResolvedProductName(d.product_name);
     updateStoreMarker(d);
     if (d.in_stock) addResult(d);
   });
@@ -256,15 +297,17 @@ function subscribeToEvents(scanId) {
 
   eventSource.addEventListener('done', (e) => {
     const d = JSON.parse(e.data);
+    if (d.product_name) setResolvedProductName(d.product_name);
     isRunning = false;
     setControls('idle');
     stopElapsedTimer();
     closeBreakerBanner();
+    const prodTitle = resolvedProductName || currentProductQuery || 'Product';
     if (d.in_stock_count > 0) {
-      setStatus(`✅ Done — found stock in ${d.in_stock_count} store(s).`);
+      setStatus(`✅ Done — found stock in ${d.in_stock_count} store(s) for "${prodTitle}".`, 'green');
       switchTab('results');
     } else {
-      setStatus('❌ Not found anywhere within the scan radius.');
+      setStatus(`❌ "${prodTitle}" not found anywhere within the scan radius.`, 'red');
     }
     if (eventSource) { eventSource.close(); eventSource = null; }
   });
@@ -314,17 +357,46 @@ function updateBlock(idx, status) {
   const rect = blockLayers[idx];
   if (!rect) return;
   const color = blockColor(status);
-  rect.setStyle({ color, fillColor: color, fillOpacity: status === 'CHECKING' ? 0.6 : 0.4 });
   if (status === 'CHECKING') {
-    // Pulse effect
-    setTimeout(() => {
-      if (blockLayers[idx]) blockLayers[idx].setStyle({ fillOpacity: 0.3 });
-    }, 300);
+    rect.setStyle({
+      color: '#ffd000',
+      fillColor: '#ffd000',
+      weight: 2,
+      opacity: 0.95,
+      fillOpacity: 0.65,
+    });
+  } else if (status === 'IN_STOCK') {
+    rect.setStyle({
+      color: '#22c55e',
+      fillColor: '#22c55e',
+      weight: 2,
+      opacity: 1.0,
+      fillOpacity: 0.55,
+    });
+  } else if (status === 'OUT_OF_STOCK' || status === 'NOT_SERVICEABLE') {
+    rect.setStyle({
+      color: '#ef4444',
+      fillColor: '#ef4444',
+      weight: 1,
+      opacity: 0.85,
+      fillOpacity: 0.45,
+    });
+  } else {
+    rect.setStyle({
+      color: color,
+      fillColor: color,
+      weight: 0.5,
+      opacity: 0.6,
+      fillOpacity: 0.25,
+    });
   }
 }
 
 // ── Store markers ─────────────────────────────────────────
 function updateStoreMarker(d) {
+  const prodTitle = d.product_name || resolvedProductName || '';
+  const prodHtml = prodTitle ? `<br><b>Product:</b> ${prodTitle}` : '';
+  const priceHtml = d.price ? `<br><b>Price:</b> ₹${d.price.toFixed(2)}` : '';
   const icon = L.divIcon({
     className: '',
     html: `<div style="background:${d.in_stock ? '#22c55e' : '#ef4444'};color:#fff;font-size:11px;font-weight:700;padding:4px 7px;border-radius:12px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.5)">${d.store_name || d.store_id}</div>`,
@@ -335,13 +407,14 @@ function updateStoreMarker(d) {
     storeMarkers[d.store_id].setLatLng([d.centroid_lat, d.centroid_lon]).setIcon(icon);
   } else {
     storeMarkers[d.store_id] = L.marker([d.centroid_lat, d.centroid_lon], { icon, zIndexOffset: 500 })
-      .bindPopup(`<b>${d.store_name || d.store_id}</b><br>${d.dist_km.toFixed(1)} km from home`)
+      .bindPopup(`<b>${d.store_name || d.store_id}</b>${prodHtml}${priceHtml}<br>${d.dist_km.toFixed(1)} km from home`)
       .addTo(map);
   }
 }
 
 // ── Results panel ─────────────────────────────────────────
 function addResult(d) {
+  if (d.product_name) setResolvedProductName(d.product_name);
   results.push(d);
   results.sort((a, b) => a.dist_km - b.dist_km);
   renderResults();
@@ -359,6 +432,7 @@ function renderResults() {
   results.forEach((r, i) => {
     const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${r.best_lat || r.centroid_lat},${r.best_lon || r.centroid_lon}`;
     const coords = `${(r.best_lat || r.centroid_lat).toFixed(6)},${(r.best_lon || r.centroid_lon).toFixed(6)}`;
+    const prodTitle = r.product_name || resolvedProductName || currentProductQuery || 'Product';
     const card = document.createElement('div');
     card.className = `result-card${i === 0 ? ' top' : ''}`;
     card.innerHTML = `
@@ -366,8 +440,9 @@ function renderResults() {
         <span class="result-rank">#${i + 1}${i === 0 ? ' · Nearest' : ''}</span>
         <span class="result-dist">${r.dist_km.toFixed(1)} km</span>
       </div>
-      <div class="result-name">${r.store_name || r.store_id}</div>
-      ${r.price ? `<div class="result-price">₹${r.price.toFixed(2)}</div>` : ''}
+      <div class="result-product-title" style="color:var(--accent);font-size:14px;font-weight:700;margin-bottom:4px">📦 ${prodTitle}</div>
+      <div class="result-name" style="font-size:13px;color:#e2e8f0;margin-bottom:4px">🏬 ${r.store_name || r.store_id}</div>
+      ${r.price ? `<div class="result-price" style="font-size:16px;color:var(--green);font-weight:800;margin-bottom:8px">₹${r.price.toFixed(2)}</div>` : ''}
       <div class="result-actions">
         <a href="${mapsUrl}" target="_blank" class="btn-maps">📍 Open in Maps</a>
         <button class="btn-copy" onclick="copyCoords('${coords}')">📋 Copy pin</button>
@@ -462,6 +537,9 @@ function clearScanUI() {
   Object.values(storeMarkers).forEach(l => map.removeLayer(l));
   blockLayers = {}; storeMarkers = {};
   results = []; doneBlocks = 0; inStockCount = 0; errorCount = 0;
+  resolvedProductName = null;
+  const banner = document.getElementById('product-identified-banner');
+  if (banner) banner.classList.add('hidden');
   document.getElementById('results-list').innerHTML = '';
   document.getElementById('results-empty').classList.remove('hidden');
   document.getElementById('results-badge').classList.add('hidden');

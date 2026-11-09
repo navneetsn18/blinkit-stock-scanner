@@ -93,7 +93,7 @@ async def run_cli_scan(
 
         if res.status == BlockStatus.IN_STOCK:
             price_str = f" | ₹{res.price:.2f}" if res.price else ""
-            sys.stdout.write(f"\r[{idx}/{total_blocks}] {GREEN}✔ IN STOCK{RESET} at {BOLD}{res.store_name or res.store_id}{RESET} (dist: {dist:.1f} km{price_str}) — {display_name}\n")
+            sys.stdout.write(f"\r[{idx}/{total_blocks}] {GREEN}✔ IN STOCK{RESET} at {BOLD}{res.store_name or res.store_id}{RESET} (dist: {dist:.1f} km{price_str}) — {BOLD}{CYAN}{display_name}{RESET}\n")
             if res.store_id not in seen_stores:
                 seen_stores.add(res.store_id)
                 in_stock_hits.append({
@@ -109,10 +109,10 @@ async def run_cli_scan(
                 print(f"\n{YELLOW}⚡ First-hit mode: Stopping scan after finding available stock.{RESET}")
                 break
         elif res.status == BlockStatus.OUT_OF_STOCK:
-            price_str = f" (Price: ₹{res.price:.2f})" if res.price else ""
-            sys.stdout.write(f"\r[{idx}/{total_blocks}] {RED}✘ OUT OF STOCK{RESET} at {res.store_name or res.store_id} ({dist:.1f} km){price_str}\n")
+            price_str = f" | ₹{res.price:.2f}" if res.price else ""
+            sys.stdout.write(f"\r[{idx}/{total_blocks}] {RED}✘ NOT FOUND / OUT OF STOCK{RESET} at {res.store_name or res.store_id} (dist: {dist:.1f} km{price_str}) — {display_name}\n")
         elif res.status == BlockStatus.NOT_SERVICEABLE:
-            pass
+            sys.stdout.write(f"\r[{idx}/{total_blocks}] {RED}✘ NOT SERVICEABLE{RESET} at ({b['center_lat']:.4f}, {b['center_lon']:.4f}) (dist: {dist:.1f} km) — {display_name}\n")
         elif res.status == BlockStatus.ERROR:
             sys.stdout.write(f"\r[{idx}/{total_blocks}] {YELLOW}⚠ RESTRICTED / ERROR{RESET}: {res.error_message} ({dist:.1f} km)\n")
 
