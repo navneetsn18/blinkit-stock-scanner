@@ -54,7 +54,6 @@ class BlinkitAdapter(BaseAdapter):
             "access_token": settings.blinkit_auth_token or "null",
             "app_client": "consumer_web",
             "app_version": settings.blinkit_app_version,
-            "content-length": "0",
             "content-type": "application/json",
             "device_id": settings.blinkit_device_id,
             "lat": f"{lat:.6f}",
@@ -62,16 +61,11 @@ class BlinkitAdapter(BaseAdapter):
             "origin": self.base_url,
             "referer": referer,
             "rn_bundle_version": settings.blinkit_rn_bundle_version,
-            "sec-ch-ua": '"Not:A-Brand";v="8", "Chromium";v="156", "Google Chrome";v="156"',
-            "sec-ch-ua-mobile": "?0",
-            "sec-ch-ua-platform": '"macOS"',
-            "sec-fetch-dest": "empty",
-            "sec-fetch-mode": "cors",
-            "sec-fetch-site": "same-origin",
             "session_uuid": settings.blinkit_session_uuid,
-            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
             "web_app_version": settings.blinkit_web_app_version,
         }
+        if not HAS_CURL_CFFI:
+            headers["user-agent"] = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         if cookie:
             headers["cookie"] = cookie
         return headers
@@ -129,7 +123,7 @@ class BlinkitAdapter(BaseAdapter):
     async def _send_post(self, url: str, headers: dict) -> tuple:
         if HAS_CURL_CFFI:
             def _req():
-                resp = cffi_requests.post(url, headers=headers, data=b"", impersonate="chrome120", timeout=12)
+                resp = cffi_requests.post(url, headers=headers, data=b"", impersonate="chrome", timeout=12)
                 try:
                     return resp.json(), resp.status_code
                 except Exception:
@@ -145,7 +139,7 @@ class BlinkitAdapter(BaseAdapter):
     async def _send_get(self, url: str, headers: dict) -> tuple:
         if HAS_CURL_CFFI:
             def _req():
-                resp = cffi_requests.get(url, headers=headers, impersonate="chrome120", timeout=12)
+                resp = cffi_requests.get(url, headers=headers, impersonate="chrome", timeout=12)
                 try:
                     return resp.json(), resp.status_code
                 except Exception:
