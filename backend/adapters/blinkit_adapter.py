@@ -1,118 +1,229 @@
 """
-Real Blinkit Adapter — Phase 2.
-
-IMPORTANT: This adapter requires Phase 0 (API discovery) to work.
-Run Phase 0 first:
-  1. Open blinkit.com in Chrome, set a location, open DevTools Network tab.
-  2. Search for a product, capture the request.
-  3. Right-click -> Copy as cURL, paste into .env after removing your auth token.
-  4. Fill in BLINKIT_AUTH_TOKEN and BLINKIT_SESSION_COOKIE in .env.
-
-Until Phase 0 is done, this adapter raises NotImplementedError.
-The app uses MockAdapter by default (set USE_MOCK_ADAPTER=true in .env).
+Real Blinkit API Adapter (Phase 2).
+Uses browser TLS impersonation (curl_cffi) or httpx with DevTools-captured headers
+to check product stock and dark store identity at given lat/lon coordinates.
 """
 
-import httpx
+import asyncio
 import json
 import logging
 from typing import Optional
+
 from models import CheckResult, BlockStatus
 from adapters.base import BaseAdapter
 from config import settings
 
 logger = logging.getLogger(__name__)
 
-# --- Phase 0 findings go here ---
-# Replace these placeholders after capturing real API calls.
-SEARCH_URL = "https://blinkit.com/prn/x/prid/566368"  # TODO: verify in Phase 0
-SERVICEABILITY_URL = "https://blinkit.com/v1/layout/product/566368"  # TODO: verify
-
-
-def _build_headers(lat: float, lon: float) -> dict:
-    """
-    Build request headers for Blinkit API.
-    TODO (Phase 0): Fill in actual required headers.
-    The location is typically sent as lat/lon in a header or query param.
-    """
-    return {
-        "Authorization": f"Bearer {settings.blinkit_auth_token}",
-        "Cookie": settings.blinkit_session_cookie,
-        # TODO: add exact headers from Phase 0 capture
-        # e.g. "lat": str(lat), "lon": str(lon), "app_version": settings.blinkit_app_version
-        "User-Agent": "Mozilla/5.0 (compatible; BlinkitStockScanner/1.0; personal use)",
-        "Accept": "application/json",
-    }
-
-
-def _parse_response(data: dict, product_query: str) -> CheckResult:
-    """
-    Parse Blinkit API response into CheckResult.
-    TODO (Phase 0): Fill in actual response field names.
-    """
-    # TODO: implement once real response shape is known from Phase 0
-    # Example structure (to be verified):
-    # {
-    #   "products": [...],
-    #   "store_id": "...",
-    #   "serviceable": true/false
-    # }
-    raise NotImplementedError(
-        "BlinkitAdapter._parse_response is not implemented. "
-        "Complete Phase 0 (API discovery) first. See adapters/blinkit_adapter.py"
-    )
+# Try importing curl_cffi for Cloudflare TLS fingerprint bypass
+try:
+    from curl_cffi import requests as cffi_requests
+    HAS_CURL_CFFI = True
+except ImportError:
+    HAS_CURL_CFFI = False
+    import httpx
 
 
 class BlinkitAdapter(BaseAdapter):
     """
-    Real Blinkit API adapter.
-    Requires .env to have valid BLINKIT_AUTH_TOKEN and BLINKIT_SESSION_COOKIE.
+    Blinkit API Adapter.
+    Connects to Blinkit's layout & search endpoints with location-aware headers.
     """
 
     def __init__(self):
-        if not settings.blinkit_auth_token:
-            logger.warning(
-                "BLINKIT_AUTH_TOKEN is not set in .env. "
-                "Calls to BlinkitAdapter.check() will return error until configured."
-            )
-        self._client = httpx.AsyncClient(timeout=10.0)
+        self.base_url = settings.blinkit_base_url.rstrip("/")
+        if not HAS_CURL_CFFI:
+            self._client = httpx.AsyncClient(timeout=12.0)
+        logger.info("BlinkitAdapter initialized (curl_cffi=%s)", HAS_CURL_CFFI)
 
-    async def check(self, lat: float, lon: float, product_query: str, product_id: str = None) -> CheckResult:
-        if not settings.blinkit_auth_token:
-            return CheckResult(
-                status=BlockStatus.ERROR,
-                error_message="BLINKIT_AUTH_TOKEN is empty in .env. Complete Phase 0 discovery and set credentials in .env",
-                retryable=False
-            )
-        headers = _build_headers(lat, lon)
-        params = {
-            "search_key": product_query,
-            # TODO: add lat/lon params from Phase 0
+    def _build_headers(self, lat: float, lon: float, product_id: Optional[str] = None) -> dict:
+        cookie = settings.blinkit_session_cookie or ""
+        # Update or inject current lat/lon into cookie string if present
+        if "gr_1_lat=" in cookie:
+            import re
+            cookie = re.sub(r"gr_1_lat=[^;]+", f"gr_1_lat={lat:.6f}", cookie)
+            cookie = re.sub(r"gr_1_lon=[^;]+", f"gr_1_lon={lon:.6f}", cookie)
+        elif cookie:
+            cookie = f"gr_1_lat={lat:.6f}; gr_1_lon={lon:.6f}; " + cookie
+
+        referer = f"{self.base_url}/prn/x/prid/{product_id}" if product_id else f"{self.base_url}/"
+
+        headers = {
+            "accept": "*/*",
+            "accept-language": "en-GB,en-US;q=0.9,en;q=0.8",
+            "access_token": settings.blinkit_auth_token or "null",
+            "app_client": "consumer_web",
+            "app_version": settings.blinkit_app_version,
+            "content-length": "0",
+            "content-type": "application/json",
+            "device_id": settings.blinkit_device_id,
+            "lat": f"{lat:.6f}",
+            "lon": f"{lon:.6f}",
+            "origin": self.base_url,
+            "referer": referer,
+            "rn_bundle_version": settings.blinkit_rn_bundle_version,
+            "sec-ch-ua": '"Not:A-Brand";v="8", "Chromium";v="156", "Google Chrome";v="156"',
+            "sec-ch-ua-mobile": "?0",
+            "sec-ch-ua-platform": '"macOS"',
+            "sec-fetch-dest": "empty",
+            "sec-fetch-mode": "cors",
+            "sec-fetch-site": "same-origin",
+            "session_uuid": settings.blinkit_session_uuid,
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+            "web_app_version": settings.blinkit_web_app_version,
         }
+        if cookie:
+            headers["cookie"] = cookie
+        return headers
+
+    async def check(
+        self,
+        lat: float,
+        lon: float,
+        product_query: str,
+        product_id: Optional[str] = None
+    ) -> CheckResult:
+        # Detect if product_query is actually a numeric product ID
+        target_product_id = product_id
+        if not target_product_id and product_query.isdigit():
+            target_product_id = product_query
+
+        headers = self._build_headers(lat, lon, target_product_id)
+
         try:
-            response = await self._client.get(SEARCH_URL, headers=headers, params=params)
-            if response.status_code == 429 or response.status_code == 403:
+            if target_product_id:
+                url = f"{self.base_url}/v1/layout/product/{target_product_id}"
+                data, status_code = await self._send_post(url, headers)
+            else:
+                url = f"{self.base_url}/v1/search?q={product_query}"
+                data, status_code = await self._send_get(url, headers)
+
+            if status_code in (403, 429):
                 return CheckResult(
                     status=BlockStatus.ERROR,
-                    error_message=f"Rate limited ({response.status_code})",
+                    error_message=f"Blinkit access restricted ({status_code}) — Rate limited or Cloudflare challenge",
                     retryable=False
                 )
-            if response.status_code >= 500:
+            if status_code >= 500:
                 return CheckResult(
                     status=BlockStatus.ERROR,
-                    error_message=f"Server error ({response.status_code})",
+                    error_message=f"Blinkit server error ({status_code})",
                     retryable=True
                 )
-            response.raise_for_status()
-            return _parse_response(response.json(), product_query)
-        except httpx.TimeoutException:
-            return CheckResult(status=BlockStatus.ERROR, error_message="Request timed out", retryable=True)
-        except httpx.RequestError as e:
-            return CheckResult(status=BlockStatus.ERROR, error_message=str(e), retryable=True)
-        except NotImplementedError:
-            raise
+            if status_code != 200 or not data:
+                return CheckResult(
+                    status=BlockStatus.NOT_SERVICEABLE,
+                    error_message=f"Service unavailable at this location (HTTP {status_code})"
+                )
+
+            return self._parse_product_response(data, product_query, target_product_id)
+
         except Exception as e:
-            logger.error("Unexpected error in BlinkitAdapter.check: %s", e)
-            return CheckResult(status=BlockStatus.ERROR, error_message=str(e), retryable=False)
+            logger.error("BlinkitAdapter check error at (%.4f, %.4f): %s", lat, lon, e)
+            return CheckResult(
+                status=BlockStatus.ERROR,
+                error_message=str(e),
+                retryable=True
+            )
+
+    async def _send_post(self, url: str, headers: dict) -> tuple:
+        if HAS_CURL_CFFI:
+            def _req():
+                resp = cffi_requests.post(url, headers=headers, json={}, impersonate="chrome120", timeout=12)
+                try:
+                    return resp.json(), resp.status_code
+                except Exception:
+                    return None, resp.status_code
+            return await asyncio.to_thread(_req)
+        else:
+            resp = await self._client.post(url, headers=headers, json={})
+            try:
+                return resp.json(), resp.status_code
+            except Exception:
+                return None, resp.status_code
+
+    async def _send_get(self, url: str, headers: dict) -> tuple:
+        if HAS_CURL_CFFI:
+            def _req():
+                resp = cffi_requests.get(url, headers=headers, impersonate="chrome120", timeout=12)
+                try:
+                    return resp.json(), resp.status_code
+                except Exception:
+                    return None, resp.status_code
+            return await asyncio.to_thread(_req)
+        else:
+            resp = await self._client.get(url, headers=headers)
+            try:
+                return resp.json(), resp.status_code
+            except Exception:
+                return None, resp.status_code
+
+    def _parse_product_response(self, data: dict, query: str, product_id: Optional[str]) -> CheckResult:
+        """Parse Blinkit layout JSON response."""
+        response_obj = data.get("response", {})
+        if not response_obj:
+            return CheckResult(status=BlockStatus.NOT_SERVICEABLE)
+
+        # 1. Extract merchant / store ID
+        merchant_id = None
+        snippets = response_obj.get("snippets", [])
+        for s in snippets:
+            s_data = s.get("data", {})
+            if s_data.get("merchant_id"):
+                merchant_id = str(s_data["merchant_id"])
+                break
+            common = s.get("tracking", {}).get("common_attributes", {})
+            if common.get("merchant_id"):
+                merchant_id = str(common["merchant_id"])
+                break
+
+        # 2. Extract SEO metadata (name, price, mrp, inventory)
+        seo = response_obj.get("tracking", {}).get("le_meta", {}).get("custom_data", {}).get("seo", {})
+        product_name = seo.get("product_name") or query
+        price = seo.get("price")
+        inventory = seo.get("inventory")
+
+        # 3. Check snippets if SEO inventory missing
+        if inventory is None:
+            for s in snippets:
+                common = s.get("tracking", {}).get("common_attributes", {})
+                if "inventory" in common:
+                    inventory = common["inventory"]
+                    break
+
+        # If still None, look for out_of_stock state indicators
+        is_in_stock = False
+        if inventory is not None:
+            is_in_stock = (inventory > 0)
+        else:
+            # Check snippet state
+            for s in snippets:
+                if s.get("data", {}).get("state") == "in_stock":
+                    is_in_stock = True
+                    break
+
+        store_name = f"Blinkit Store #{merchant_id}" if merchant_id else "Blinkit Dark Store"
+
+        if is_in_stock:
+            return CheckResult(
+                status=BlockStatus.IN_STOCK,
+                store_id=merchant_id or "blinkit_store",
+                store_name=store_name,
+                product_name=product_name,
+                product_id=str(product_id) if product_id else None,
+                price=float(price) if price else None,
+                delivery_time_min=15,
+            )
+        else:
+            return CheckResult(
+                status=BlockStatus.OUT_OF_STOCK,
+                store_id=merchant_id or "blinkit_store",
+                store_name=store_name,
+                product_name=product_name,
+                product_id=str(product_id) if product_id else None,
+                price=float(price) if price else None,
+            )
 
     async def close(self):
-        await self._client.aclose()
+        if not HAS_CURL_CFFI and hasattr(self, "_client"):
+            await self._client.aclose()

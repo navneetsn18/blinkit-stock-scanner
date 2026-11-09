@@ -69,6 +69,7 @@ class ScanCreate(BaseModel):
     block_km: float = 1.5
     radius_km: float = 5.0
     mode: ScanMode = ScanMode.FIRST_HIT
+    fast_rescan: bool = True
 
 class ScanResponse(BaseModel):
     id: str

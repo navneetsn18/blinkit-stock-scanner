@@ -38,5 +38,5 @@ echo "   Press Ctrl+C to stop."
 echo ""
 
 cd "$BACKEND_DIR"
-USE_MOCK_ADAPTER=true uvicorn main:app --host 127.0.0.1 --port 8000 --reload
+USE_MOCK_ADAPTER=${USE_MOCK_ADAPTER:-true} "$VENV_DIR/bin/python3" -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 

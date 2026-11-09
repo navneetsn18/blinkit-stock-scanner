@@ -155,9 +155,11 @@ async function startScan() {
     home_lat: homeLat,
     home_lon: homeLon,
     product_query: product,
+    product_id: product.match(/^\d+$/) ? product : null,
     block_km: parseFloat(document.getElementById('block-size').value),
     radius_km: parseFloat(document.getElementById('radius').value),
     mode: document.querySelector('input[name="mode"]:checked').value,
+    fast_rescan: document.getElementById('fast-rescan-check') ? document.getElementById('fast-rescan-check').checked : true,
   };
 
   // Clear previous state
@@ -219,6 +221,11 @@ function subscribeToEvents(scanId) {
     totalBlocks = blocks.length;
     renderBlockPlan(blocks);
     document.getElementById('progress-section').classList.remove('hidden');
+  });
+
+  eventSource.addEventListener('cached_check_start', (e) => {
+    const { count } = JSON.parse(e.data);
+    setStatus(`⚡ Checking ${count} known dark store(s) first…`);
   });
 
   eventSource.addEventListener('block_start', (e) => {
@@ -544,6 +551,67 @@ async function loadHistoryScan(id) {
   }
 }
 
+// ── Phase 5: Watch Mode & Telegram ─────────────────────────
+document.getElementById('btn-watch').addEventListener('click', async () => {
+  if (!homeLat) return alert('Click the map to set your home location first.');
+  const product = document.getElementById('product-input').value.trim();
+  if (!product) return alert('Enter a product name or ID to watch.');
+
+  try {
+    const res = await fetch(`${API_BASE}/api/watch/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        home_lat: homeLat,
+        home_lon: homeLon,
+        product_query: product,
+        interval_minutes: 20,
+      }),
+    });
+    const d = await res.json();
+    updateWatchUI(true, product);
+    setStatus(`👁️ Watch mode active for "${product}". Checking every 20m.`, 'green');
+  } catch (e) {
+    alert('Failed to start watch mode: ' + e.message);
+  }
+});
+
+document.getElementById('btn-stop-watch').addEventListener('click', async () => {
+  try {
+    await fetch(`${API_BASE}/api/watch/stop`, { method: 'POST' });
+    updateWatchUI(false);
+    setStatus('Watch mode stopped.');
+  } catch (e) {
+    alert('Failed to stop watch: ' + e.message);
+  }
+});
+
+function updateWatchUI(active, product = '') {
+  const bar = document.getElementById('watch-badge-bar');
+  const label = document.getElementById('watch-product-label');
+  if (active) {
+    bar.classList.remove('hidden');
+    if (label && product) label.textContent = product;
+  } else {
+    bar.classList.add('hidden');
+  }
+}
+
+document.getElementById('btn-test-telegram').addEventListener('click', async () => {
+  setStatus('Testing Telegram bot connection…');
+  try {
+    const res = await fetch(`${API_BASE}/api/telegram/test`, { method: 'POST' });
+    const d = await res.json();
+    if (d.ok) {
+      setStatus('✅ Telegram test message sent! Check your Telegram chat.', 'green');
+    } else {
+      setStatus(`⚠️ Telegram test failed: ${d.error || 'Check bot token & chat ID in .env'}`, 'orange');
+    }
+  } catch (e) {
+    setStatus(`Error testing Telegram: ${e.message}`, 'red');
+  }
+});
+
 // ── Health check ──────────────────────────────────────────
 async function checkHealth() {
   try {
@@ -552,16 +620,15 @@ async function checkHealth() {
     const badge = document.getElementById('adapter-badge');
     badge.textContent = h.adapter === 'mock' ? 'MOCK' : 'LIVE';
     badge.style.background = h.adapter === 'mock' ? '#ffd000' : '#22c55e';
+    if (h.watch_mode_active) updateWatchUI(true);
   } catch {}
 }
 
 checkHealth();
 
 // ── Default to Delhi (home) ───────────────────────────────
-// Set a sample home location so the user can see the UI immediately
 setTimeout(() => {
   if (!homeLat) {
-    // Don't auto-set, just show tip
     setStatus('💡 Click the map or search a place to set your home location');
   }
 }, 500);

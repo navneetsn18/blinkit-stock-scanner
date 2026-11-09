@@ -1,6 +1,5 @@
 """
-Blinkit Stock Scanner — FastAPI Backend
-Run with: uvicorn main:app --host 127.0.0.1 --port 8000 --reload
+Blinkit Stock Scanner — FastAPI Backend (Phases 1–6 Complete).
 """
 import asyncio
 import logging
@@ -19,27 +18,42 @@ from models import ScanCreate, WatchConfig, ScanResponse
 from orchestrator import create_and_start_scan, get_orchestrator
 from rate_limiter import rate_limiter
 from geo import haversine
+from notifications import test_telegram_connection
+from watch_service import watch_service
 
-logging.basicConfig(level=logging.DEBUG if settings.debug else logging.INFO,
-                    format="%(asctime)s %(name)s %(levelname)s %(message)s")
+logging.basicConfig(
+    level=logging.DEBUG if settings.debug else logging.INFO,
+    format="%(asctime)s %(name)s %(levelname)s %(message)s"
+)
 logger = logging.getLogger(__name__)
 
-USE_MOCK = os.environ.get("USE_MOCK_ADAPTER", "true").lower() == "true"
+# Check if mock adapter is requested via env or config
+def is_mock_enabled() -> bool:
+    env_val = os.environ.get("USE_MOCK_ADAPTER")
+    if env_val is not None:
+        return env_val.lower() == "true"
+    return settings.use_mock_adapter
+
 
 def get_adapter():
-    if USE_MOCK:
+    if is_mock_enabled():
         from adapters.mock_adapter import MockAdapter
         return MockAdapter()
     else:
         from adapters.blinkit_adapter import BlinkitAdapter
         return BlinkitAdapter()
 
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
-    logger.info("DB initialized. Using %s adapter.", "Mock" if USE_MOCK else "Blinkit")
+    adapter_name = "Mock (fake Delhi stores)" if is_mock_enabled() else "Real Blinkit API"
+    logger.info("Database initialized. Active adapter: %s", adapter_name)
     yield
-    logger.info("Shutting down.")
+    if watch_service.is_active:
+        await watch_service.stop()
+    logger.info("Application shutdown complete.")
+
 
 app = FastAPI(title="Blinkit Stock Scanner", version="1.0.0", lifespan=lifespan)
 
@@ -50,10 +64,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Serve frontend static files
 frontend_path = os.path.join(os.path.dirname(__file__), "..", "frontend")
 if os.path.exists(frontend_path):
     app.mount("/static", StaticFiles(directory=frontend_path), name="static")
+
 
 @app.get("/")
 async def root():
@@ -62,13 +76,16 @@ async def root():
         return FileResponse(index_path)
     return {"status": "ok", "message": "Blinkit Stock Scanner API"}
 
+
 @app.get("/api/health")
 async def health():
     return {
         "status": "ok",
-        "adapter": "mock" if USE_MOCK else "blinkit",
+        "adapter": "mock" if is_mock_enabled() else "blinkit",
+        "watch_mode_active": watch_service.is_active,
         "circuit_breaker": rate_limiter.get_status(),
     }
+
 
 @app.post("/api/scans")
 async def create_scan_endpoint(body: ScanCreate):
@@ -81,8 +98,10 @@ async def create_scan_endpoint(body: ScanCreate):
         "block_km": body.block_km,
         "radius_km": body.radius_km,
         "mode": body.mode.value,
+        "fast_rescan": body.fast_rescan,
     })
     return {"scan_id": scan_id}
+
 
 @app.get("/api/scans/{scan_id}")
 async def get_scan_endpoint(scan_id: str):
@@ -91,7 +110,6 @@ async def get_scan_endpoint(scan_id: str):
         raise HTTPException(404, "Scan not found")
     blocks = await get_scan_blocks(scan_id)
     stores = await get_all_stores()
-    # Enrich stores with distance from home
     for store in stores:
         store["dist_from_home"] = haversine(
             scan["home_lat"], scan["home_lon"],
@@ -99,6 +117,7 @@ async def get_scan_endpoint(scan_id: str):
         )
     stores.sort(key=lambda s: s["dist_from_home"])
     return {**scan, "blocks": blocks, "stores": stores}
+
 
 @app.get("/api/scans/{scan_id}/events")
 async def scan_events(scan_id: str):
@@ -116,6 +135,7 @@ async def scan_events(scan_id: str):
         }
     )
 
+
 @app.post("/api/scans/{scan_id}/pause")
 async def pause_scan(scan_id: str):
     orch = get_orchestrator(scan_id)
@@ -123,6 +143,7 @@ async def pause_scan(scan_id: str):
         raise HTTPException(404, "Scan not active")
     orch.pause()
     return {"status": "paused"}
+
 
 @app.post("/api/scans/{scan_id}/resume")
 async def resume_scan(scan_id: str):
@@ -132,6 +153,7 @@ async def resume_scan(scan_id: str):
     orch.resume()
     return {"status": "resumed"}
 
+
 @app.post("/api/scans/{scan_id}/stop")
 async def stop_scan(scan_id: str):
     orch = get_orchestrator(scan_id)
@@ -140,20 +162,52 @@ async def stop_scan(scan_id: str):
     orch.stop()
     return {"status": "stopped"}
 
+
 @app.get("/api/stores")
 async def get_stores():
     stores = await get_all_stores()
     return {"stores": stores}
+
 
 @app.get("/api/history")
 async def get_history():
     history = await get_scan_history(limit=20)
     return {"scans": history}
 
-@app.post("/api/watch")
-async def watch_mode(body: WatchConfig):
-    # TODO Phase 5: implement watch mode with Telegram notifications
-    return {"status": "not_implemented", "message": "Watch mode coming in Phase 5"}
+
+# --- Phase 5: Watch Mode & Alerts ---
+@app.get("/api/watch/status")
+async def watch_status():
+    return watch_service.get_status()
+
+
+@app.post("/api/watch/start")
+async def start_watch(body: WatchConfig):
+    if not body.home_lat or not body.home_lon or not body.product_query:
+        raise HTTPException(400, "home_lat, home_lon, and product_query are required to watch")
+    adapter = get_adapter()
+    await watch_service.start(
+        adapter=adapter,
+        product_query=body.product_query,
+        home_lat=body.home_lat,
+        home_lon=body.home_lon,
+        radius_km=settings.default_radius_km,
+        interval_minutes=body.interval_minutes or settings.watch_mode_interval_minutes,
+    )
+    return {"status": "started", "config": watch_service.get_status()}
+
+
+@app.post("/api/watch/stop")
+async def stop_watch():
+    await watch_service.stop()
+    return {"status": "stopped"}
+
+
+@app.post("/api/telegram/test")
+async def telegram_test():
+    result = await test_telegram_connection()
+    return result
+
 
 if __name__ == "__main__":
     import uvicorn
