@@ -1,0 +1,567 @@
+/* ============================================================
+   Blinkit Stock Scanner — Frontend
+   ============================================================ */
+
+const API_BASE = '';  // Same origin; backend serves this file
+
+// ── State ──────────────────────────────────────────────────
+let homeMarker = null;
+let homeLat = null, homeLon = null;
+let radiusCircle = null;
+let blockLayers = {};      // idx -> L.rectangle
+let storeMarkers = {};     // store_id -> L.marker
+let currentScanId = null;
+let eventSource = null;
+let scanStartTime = null;
+let elapsedTimer = null;
+let totalBlocks = 0;
+let doneBlocks = 0;
+let inStockCount = 0;
+let errorCount = 0;
+let results = [];           // in-stock store entries
+let isRunning = false;
+let isPaused = false;
+
+// ── Map setup ─────────────────────────────────────────────
+const map = L.map('map', {
+  center: [28.5700, 77.2100],
+  zoom: 13,
+  zoomControl: true,
+});
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '© OpenStreetMap contributors',
+  maxZoom: 18,
+}).addTo(map);
+
+// ── Block colors ─────────────────────────────────────────
+const BLOCK_COLORS = {
+  QUEUED: '#334155',
+  CHECKING: '#fbbf24',
+  IN_STOCK: '#22c55e',
+  OUT_OF_STOCK: '#ef4444',
+  NOT_SERVICEABLE: '#475569',
+  ERROR: '#f97316',
+};
+
+function blockColor(status) {
+  return BLOCK_COLORS[status] || BLOCK_COLORS.QUEUED;
+}
+
+// ── Map click sets home ───────────────────────────────────
+map.on('click', (e) => {
+  if (isRunning) return;
+  setHome(e.latlng.lat, e.latlng.lng);
+});
+
+function setHome(lat, lon) {
+  homeLat = lat; homeLon = lon;
+  document.getElementById('home-coords').textContent = `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+  if (homeMarker) homeMarker.remove();
+  homeMarker = L.marker([lat, lon], {
+    icon: L.divIcon({
+      className: '',
+      html: `<div style="font-size:28px;line-height:1;transform:translate(-50%,-85%)">🏠</div>`,
+      iconSize: [0, 0],
+    }),
+    draggable: !isRunning,
+    zIndexOffset: 1000,
+  }).addTo(map);
+  homeMarker.on('dragend', (e) => {
+    const pos = e.target.getLatLng();
+    setHome(pos.lat, pos.lng);
+  });
+  updateRadiusCircle();
+}
+
+function updateRadiusCircle() {
+  if (!homeLat) return;
+  const radius = parseFloat(document.getElementById('radius').value);
+  if (radiusCircle) radiusCircle.remove();
+  radiusCircle = L.circle([homeLat, homeLon], {
+    radius: radius * 1000,
+    color: '#ffd000',
+    weight: 1.5,
+    opacity: 0.6,
+    fillOpacity: 0.04,
+    dashArray: '6,4',
+  }).addTo(map);
+}
+
+document.getElementById('radius').addEventListener('change', updateRadiusCircle);
+
+// ── Geolocation ───────────────────────────────────────────
+document.getElementById('btn-my-location').addEventListener('click', () => {
+  if (!navigator.geolocation) return alert('Geolocation not supported');
+  navigator.geolocation.getCurrentPosition(
+    (pos) => { setHome(pos.coords.latitude, pos.coords.longitude); map.setView([pos.coords.latitude, pos.coords.longitude], 14); },
+    (err) => alert('Could not get location: ' + err.message)
+  );
+});
+
+// ── Place search (Nominatim) ──────────────────────────────
+let nominatimTimer = null;
+document.getElementById('place-search').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') searchPlace();
+});
+document.getElementById('place-search').addEventListener('input', () => {
+  clearTimeout(nominatimTimer);
+  nominatimTimer = setTimeout(searchPlace, 800);
+});
+
+async function searchPlace() {
+  const q = document.getElementById('place-search').value.trim();
+  if (q.length < 3) return;
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`;
+    const res = await fetch(url, { headers: { 'User-Agent': 'BlinkitStockScanner/1.0 (personal use)' } });
+    const data = await res.json();
+    if (data.length > 0) {
+      const { lat, lon, display_name } = data[0];
+      setHome(parseFloat(lat), parseFloat(lon));
+      map.setView([parseFloat(lat), parseFloat(lon)], 14);
+      document.getElementById('place-search').value = display_name.split(',')[0];
+    }
+  } catch (e) {
+    console.warn('Nominatim search failed:', e);
+  }
+}
+
+// ── Tabs ──────────────────────────────────────────────────
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.tab;
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active', 'hidden'), c => c.classList.add('hidden'));
+    btn.classList.add('active');
+    document.querySelectorAll('.tab-content').forEach(c => {
+      if (c.id === 'tab-' + tab) { c.classList.remove('hidden'); c.classList.add('active'); }
+      else { c.classList.remove('active'); c.classList.add('hidden'); }
+    });
+  });
+});
+
+// ── Scan controls ─────────────────────────────────────────
+document.getElementById('btn-start').addEventListener('click', startScan);
+document.getElementById('btn-pause').addEventListener('click', pauseScan);
+document.getElementById('btn-resume').addEventListener('click', resumeScan);
+document.getElementById('btn-stop').addEventListener('click', stopScan);
+
+async function startScan() {
+  if (!homeLat) return alert('Click the map to set your home location first.');
+  const product = document.getElementById('product-input').value.trim();
+  if (!product) return alert('Enter a product name.');
+
+  const body = {
+    home_lat: homeLat,
+    home_lon: homeLon,
+    product_query: product,
+    block_km: parseFloat(document.getElementById('block-size').value),
+    radius_km: parseFloat(document.getElementById('radius').value),
+    mode: document.querySelector('input[name="mode"]:checked').value,
+  };
+
+  // Clear previous state
+  clearScanUI();
+  isRunning = true; isPaused = false;
+  scanStartTime = Date.now();
+  setControls('running');
+
+  try {
+    const res = await fetch(`${API_BASE}/api/scans`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const { scan_id } = await res.json();
+    currentScanId = scan_id;
+    startElapsedTimer();
+    subscribeToEvents(scan_id);
+  } catch (err) {
+    setStatus(`Error starting scan: ${err.message}`, 'red');
+    setControls('idle');
+    isRunning = false;
+  }
+}
+
+async function pauseScan() {
+  if (!currentScanId) return;
+  await fetch(`${API_BASE}/api/scans/${currentScanId}/pause`, { method: 'POST' });
+  isPaused = true;
+  setControls('paused');
+  setStatus('Paused.');
+}
+
+async function resumeScan() {
+  if (!currentScanId) return;
+  await fetch(`${API_BASE}/api/scans/${currentScanId}/resume`, { method: 'POST' });
+  isPaused = false;
+  setControls('running');
+  setStatus('Resumed.');
+}
+
+async function stopScan() {
+  if (!currentScanId) return;
+  await fetch(`${API_BASE}/api/scans/${currentScanId}/stop`, { method: 'POST' });
+  if (eventSource) { eventSource.close(); eventSource = null; }
+  isRunning = false; isPaused = false;
+  setControls('idle');
+  stopElapsedTimer();
+  setStatus('Scan stopped.');
+}
+
+// ── SSE event subscription ────────────────────────────────
+function subscribeToEvents(scanId) {
+  if (eventSource) eventSource.close();
+  eventSource = new EventSource(`${API_BASE}/api/scans/${scanId}/events`);
+
+  eventSource.addEventListener('plan', (e) => {
+    const { blocks } = JSON.parse(e.data);
+    totalBlocks = blocks.length;
+    renderBlockPlan(blocks);
+    document.getElementById('progress-section').classList.remove('hidden');
+  });
+
+  eventSource.addEventListener('block_start', (e) => {
+    const { idx } = JSON.parse(e.data);
+    updateBlock(idx, 'CHECKING');
+  });
+
+  eventSource.addEventListener('block_result', (e) => {
+    const d = JSON.parse(e.data);
+    updateBlock(d.idx, d.status);
+    doneBlocks = d.done;
+    inStockCount = d.in_stock_count;
+    errorCount = d.error_count;
+    updateProgress();
+    logDebug(d);
+  });
+
+  eventSource.addEventListener('store_found', (e) => {
+    const d = JSON.parse(e.data);
+    updateStoreMarker(d);
+    if (d.in_stock) addResult(d);
+  });
+
+  eventSource.addEventListener('paused', () => {
+    setStatus('Paused — waiting to resume…');
+  });
+
+  eventSource.addEventListener('breaker_open', (e) => {
+    const { cooldown_remaining } = JSON.parse(e.data);
+    showBreakerBanner(Math.ceil(cooldown_remaining));
+  });
+
+  eventSource.addEventListener('done', (e) => {
+    const d = JSON.parse(e.data);
+    isRunning = false;
+    setControls('idle');
+    stopElapsedTimer();
+    closeBreakerBanner();
+    if (d.in_stock_count > 0) {
+      setStatus(`✅ Done — found stock in ${d.in_stock_count} store(s).`);
+      switchTab('results');
+    } else {
+      setStatus('❌ Not found anywhere within the scan radius.');
+    }
+    if (eventSource) { eventSource.close(); eventSource = null; }
+  });
+
+  eventSource.addEventListener('error', (e) => {
+    let msg = 'Scan error';
+    try { msg = JSON.parse(e.data).message; } catch {}
+    setStatus(`⚠️ ${msg}`, 'red');
+    isRunning = false;
+    setControls('idle');
+    stopElapsedTimer();
+    if (eventSource) { eventSource.close(); eventSource = null; }
+  });
+
+  eventSource.onerror = () => {
+    if (!isRunning) return;
+    setStatus('Connection lost. Scan may still be running on the server.', 'orange');
+  };
+}
+
+// ── Block rendering ───────────────────────────────────────
+const BLOCK_KM_TO_DEG = 1.5 / 111.0;
+
+function renderBlockPlan(blocks) {
+  // Remove old layers
+  Object.values(blockLayers).forEach(l => map.removeLayer(l));
+  blockLayers = {};
+
+  blocks.forEach(b => {
+    const latOff = BLOCK_KM_TO_DEG / 2;
+    const lonOff = BLOCK_KM_TO_DEG / (2 * Math.cos(b.center_lat * Math.PI / 180));
+    const rect = L.rectangle([
+      [b.center_lat - latOff, b.center_lon - lonOff],
+      [b.center_lat + latOff, b.center_lon + lonOff],
+    ], {
+      color: blockColor('QUEUED'),
+      weight: 0.5,
+      opacity: 0.6,
+      fillOpacity: 0.25,
+      fillColor: blockColor('QUEUED'),
+    }).addTo(map);
+    blockLayers[b.idx] = rect;
+  });
+}
+
+function updateBlock(idx, status) {
+  const rect = blockLayers[idx];
+  if (!rect) return;
+  const color = blockColor(status);
+  rect.setStyle({ color, fillColor: color, fillOpacity: status === 'CHECKING' ? 0.6 : 0.4 });
+  if (status === 'CHECKING') {
+    // Pulse effect
+    setTimeout(() => {
+      if (blockLayers[idx]) blockLayers[idx].setStyle({ fillOpacity: 0.3 });
+    }, 300);
+  }
+}
+
+// ── Store markers ─────────────────────────────────────────
+function updateStoreMarker(d) {
+  const icon = L.divIcon({
+    className: '',
+    html: `<div style="background:${d.in_stock ? '#22c55e' : '#ef4444'};color:#fff;font-size:11px;font-weight:700;padding:4px 7px;border-radius:12px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.5)">${d.store_name || d.store_id}</div>`,
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
+  });
+  if (storeMarkers[d.store_id]) {
+    storeMarkers[d.store_id].setLatLng([d.centroid_lat, d.centroid_lon]).setIcon(icon);
+  } else {
+    storeMarkers[d.store_id] = L.marker([d.centroid_lat, d.centroid_lon], { icon, zIndexOffset: 500 })
+      .bindPopup(`<b>${d.store_name || d.store_id}</b><br>${d.dist_km.toFixed(1)} km from home`)
+      .addTo(map);
+  }
+}
+
+// ── Results panel ─────────────────────────────────────────
+function addResult(d) {
+  results.push(d);
+  results.sort((a, b) => a.dist_km - b.dist_km);
+  renderResults();
+  const badge = document.getElementById('results-badge');
+  badge.textContent = results.length;
+  badge.classList.remove('hidden');
+}
+
+function renderResults() {
+  const list = document.getElementById('results-list');
+  const empty = document.getElementById('results-empty');
+  list.innerHTML = '';
+  if (results.length === 0) { empty.classList.remove('hidden'); return; }
+  empty.classList.add('hidden');
+  results.forEach((r, i) => {
+    const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${r.best_lat || r.centroid_lat},${r.best_lon || r.centroid_lon}`;
+    const coords = `${(r.best_lat || r.centroid_lat).toFixed(6)},${(r.best_lon || r.centroid_lon).toFixed(6)}`;
+    const card = document.createElement('div');
+    card.className = `result-card${i === 0 ? ' top' : ''}`;
+    card.innerHTML = `
+      <div class="result-header">
+        <span class="result-rank">#${i + 1}${i === 0 ? ' · Nearest' : ''}</span>
+        <span class="result-dist">${r.dist_km.toFixed(1)} km</span>
+      </div>
+      <div class="result-name">${r.store_name || r.store_id}</div>
+      ${r.price ? `<div class="result-price">₹${r.price.toFixed(2)}</div>` : ''}
+      <div class="result-actions">
+        <a href="${mapsUrl}" target="_blank" class="btn-maps">📍 Open in Maps</a>
+        <button class="btn-copy" onclick="copyCoords('${coords}')">📋 Copy pin</button>
+      </div>`;
+    list.appendChild(card);
+  });
+}
+
+function copyCoords(coords) {
+  navigator.clipboard.writeText(coords).then(() => {
+    setStatus(`Copied: ${coords}`, 'green');
+  });
+}
+
+// ── Progress UI ───────────────────────────────────────────
+function updateProgress() {
+  const pct = totalBlocks ? (doneBlocks / totalBlocks * 100) : 0;
+  document.getElementById('progress-bar').style.width = pct + '%';
+  document.getElementById('stat-checked').textContent = `${doneBlocks}/${totalBlocks} checked`;
+  document.getElementById('stat-instock').textContent = `${inStockCount} in stock`;
+  document.getElementById('stat-errors').textContent = `${errorCount} errors`;
+  if (doneBlocks > 0 && scanStartTime) {
+    const elapsed = (Date.now() - scanStartTime) / 1000;
+    const rate = doneBlocks / elapsed;
+    const remaining = rate > 0 ? (totalBlocks - doneBlocks) / rate : 0;
+    document.getElementById('stat-remaining').textContent = `~${formatTime(remaining)} remaining`;
+  }
+}
+
+function startElapsedTimer() {
+  stopElapsedTimer();
+  elapsedTimer = setInterval(() => {
+    if (scanStartTime) {
+      const elapsed = (Date.now() - scanStartTime) / 1000;
+      document.getElementById('stat-elapsed').textContent = formatTime(elapsed) + ' elapsed';
+    }
+  }, 1000);
+}
+
+function stopElapsedTimer() {
+  if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null; }
+}
+
+function formatTime(secs) {
+  const m = Math.floor(secs / 60), s = Math.floor(secs % 60);
+  return m > 0 ? `${m}m ${s}s` : `${s}s`;
+}
+
+// ── Debug log ─────────────────────────────────────────────
+function logDebug(d) {
+  const log = document.getElementById('debug-log');
+  const time = new Date().toLocaleTimeString();
+  const entry = document.createElement('div');
+  entry.className = `debug-entry ${d.status.toLowerCase()}`;
+  entry.innerHTML = `<span class="debug-time">${time}</span> Block ${d.idx} → <b>${d.status}</b>${d.store_name ? ` | ${d.store_name}` : ''}${d.price ? ` | ₹${d.price}` : ''}`;
+  log.prepend(entry);
+  if (log.children.length > 100) log.removeChild(log.lastChild);
+}
+
+document.getElementById('btn-clear-debug').addEventListener('click', () => {
+  document.getElementById('debug-log').innerHTML = '';
+});
+
+// ── Status helpers ────────────────────────────────────────
+function setStatus(msg, color = '') {
+  const el = document.getElementById('status-message');
+  el.textContent = msg;
+  el.style.color = color === 'green' ? 'var(--green)' : color === 'red' ? 'var(--red)' : color === 'orange' ? 'var(--orange)' : 'var(--text-muted)';
+}
+
+function setControls(state) {
+  const start = document.getElementById('btn-start');
+  const pause = document.getElementById('btn-pause');
+  const resume = document.getElementById('btn-resume');
+  const stop = document.getElementById('btn-stop');
+  start.classList.toggle('hidden', state !== 'idle');
+  pause.classList.toggle('hidden', state !== 'running');
+  resume.classList.toggle('hidden', state !== 'paused');
+  stop.classList.toggle('hidden', state === 'idle');
+}
+
+function switchTab(name) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('.tab-content').forEach(c => {
+    if (c.id === 'tab-' + name) { c.classList.remove('hidden'); c.classList.add('active'); }
+    else { c.classList.remove('active'); c.classList.add('hidden'); }
+  });
+}
+
+function clearScanUI() {
+  Object.values(blockLayers).forEach(l => map.removeLayer(l));
+  Object.values(storeMarkers).forEach(l => map.removeLayer(l));
+  blockLayers = {}; storeMarkers = {};
+  results = []; doneBlocks = 0; inStockCount = 0; errorCount = 0;
+  document.getElementById('results-list').innerHTML = '';
+  document.getElementById('results-empty').classList.remove('hidden');
+  document.getElementById('results-badge').classList.add('hidden');
+  document.getElementById('debug-log').innerHTML = '';
+  document.getElementById('progress-bar').style.width = '0%';
+  setStatus('');
+}
+
+// ── Breaker banner ────────────────────────────────────────
+let breakerTimer = null;
+function showBreakerBanner(seconds) {
+  const banner = document.getElementById('breaker-banner');
+  const countdown = document.getElementById('breaker-countdown');
+  banner.classList.remove('hidden');
+  let remaining = seconds;
+  countdown.textContent = remaining;
+  if (breakerTimer) clearInterval(breakerTimer);
+  breakerTimer = setInterval(() => {
+    remaining--;
+    countdown.textContent = remaining;
+    if (remaining <= 0) closeBreakerBanner();
+  }, 1000);
+}
+function closeBreakerBanner() {
+  document.getElementById('breaker-banner').classList.add('hidden');
+  if (breakerTimer) { clearInterval(breakerTimer); breakerTimer = null; }
+}
+
+// ── History modal ─────────────────────────────────────────
+document.getElementById('btn-history').addEventListener('click', async () => {
+  const modal = document.getElementById('history-modal');
+  modal.classList.remove('hidden');
+  const list = document.getElementById('history-list');
+  list.innerHTML = '<p style="color:var(--text-muted);font-size:13px">Loading…</p>';
+  try {
+    const res = await fetch(`${API_BASE}/api/history`);
+    const { scans } = await res.json();
+    if (scans.length === 0) {
+      list.innerHTML = '<p style="color:var(--text-muted);font-size:13px">No scans yet.</p>';
+      return;
+    }
+    list.innerHTML = scans.map(s => `
+      <div class="history-item" onclick="loadHistoryScan('${s.id}')">
+        <div class="hist-product">🔍 ${s.product_query}</div>
+        <div class="hist-meta">${new Date(s.created_at).toLocaleString()} · ${s.radius_km}km radius · ${s.in_stock_count || 0} hits · <b>${s.status}</b></div>
+      </div>`).join('');
+  } catch (e) {
+    list.innerHTML = `<p style="color:var(--red);font-size:13px">Error: ${e.message}</p>`;
+  }
+});
+
+document.getElementById('btn-close-history').addEventListener('click', () => {
+  document.getElementById('history-modal').classList.add('hidden');
+});
+
+async function loadHistoryScan(id) {
+  document.getElementById('history-modal').classList.add('hidden');
+  try {
+    const res = await fetch(`${API_BASE}/api/scans/${id}`);
+    const scan = await res.json();
+    clearScanUI();
+    setHome(scan.home_lat, scan.home_lon);
+    map.setView([scan.home_lat, scan.home_lon], 13);
+    document.getElementById('product-input').value = scan.product_query;
+    // Render final block states
+    scan.blocks.forEach(b => {
+      const latOff = scan.block_km / 111.0 / 2;
+      const lonOff = scan.block_km / (111.0 * Math.cos(b.center_lat * Math.PI / 180)) / 2;
+      const rect = L.rectangle([
+        [b.center_lat - latOff, b.center_lon - lonOff],
+        [b.center_lat + latOff, b.center_lon + lonOff],
+      ], {
+        color: blockColor(b.status),
+        weight: 0.5,
+        fillOpacity: 0.4,
+        fillColor: blockColor(b.status),
+      }).addTo(map);
+      blockLayers[b.idx] = rect;
+    });
+    setStatus(`Loaded scan from ${new Date(scan.created_at).toLocaleString()} — ${scan.in_stock_count || 0} hits`);
+  } catch (e) {
+    setStatus(`Error loading scan: ${e.message}`, 'red');
+  }
+}
+
+// ── Health check ──────────────────────────────────────────
+async function checkHealth() {
+  try {
+    const res = await fetch(`${API_BASE}/api/health`);
+    const h = await res.json();
+    const badge = document.getElementById('adapter-badge');
+    badge.textContent = h.adapter === 'mock' ? 'MOCK' : 'LIVE';
+    badge.style.background = h.adapter === 'mock' ? '#ffd000' : '#22c55e';
+  } catch {}
+}
+
+checkHealth();
+
+// ── Default to Delhi (home) ───────────────────────────────
+// Set a sample home location so the user can see the UI immediately
+setTimeout(() => {
+  if (!homeLat) {
+    // Don't auto-set, just show tip
+    setStatus('💡 Click the map or search a place to set your home location');
+  }
+}, 500);

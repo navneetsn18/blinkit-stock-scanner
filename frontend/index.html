@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blinkit Stock Scanner</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- TOP BAR -->
+  <div id="topbar">
+    <div id="search-bar">
+      <input id="place-search" type="text" placeholder="🔍 Search a place (e.g. Lajpat Nagar)" autocomplete="off" />
+      <button id="btn-my-location" title="Use my current location">📍</button>
+    </div>
+    <div id="topbar-right">
+      <span id="adapter-badge">MOCK</span>
+      <button id="btn-history" title="Scan history">🕐</button>
+    </div>
+  </div>
+
+  <!-- MAP -->
+  <div id="map"></div>
+
+  <!-- BOTTOM PANEL / SIDE PANEL -->
+  <div id="panel">
+    <div id="panel-drag-handle"></div>
+
+    <!-- TABS -->
+    <div id="tabs">
+      <button class="tab-btn active" data-tab="scan">Scan</button>
+      <button class="tab-btn" data-tab="results">Results <span id="results-badge" class="badge hidden">0</span></button>
+      <button class="tab-btn" data-tab="debug">Debug</button>
+    </div>
+
+    <!-- SCAN TAB -->
+    <div id="tab-scan" class="tab-content active">
+      <div class="form-group">
+        <label>Product</label>
+        <input id="product-input" type="text" placeholder="e.g. milk, eggs, bread" />
+      </div>
+      <div class="form-row">
+        <div class="form-group half">
+          <label>Block size (km)</label>
+          <select id="block-size">
+            <option value="1.0">1.0 km</option>
+            <option value="1.5" selected>1.5 km (default)</option>
+            <option value="2.0">2.0 km</option>
+          </select>
+        </div>
+        <div class="form-group half">
+          <label>Max radius (km)</label>
+          <select id="radius">
+            <option value="3">3 km</option>
+            <option value="5" selected>5 km (default)</option>
+            <option value="8">8 km</option>
+            <option value="12">12 km</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Mode</label>
+        <div class="radio-group">
+          <label><input type="radio" name="mode" value="first_hit" checked /> Stop at first hit</label>
+          <label><input type="radio" name="mode" value="find_all" /> Find all</label>
+        </div>
+      </div>
+
+      <!-- CONTROLS -->
+      <div id="scan-controls">
+        <button id="btn-start" class="btn-primary">▶ Start Scan</button>
+        <button id="btn-pause" class="btn-secondary hidden">⏸ Pause</button>
+        <button id="btn-resume" class="btn-secondary hidden">▶ Resume</button>
+        <button id="btn-stop" class="btn-danger hidden">■ Stop</button>
+      </div>
+
+      <!-- PROGRESS -->
+      <div id="progress-section" class="hidden">
+        <div id="progress-bar-wrap">
+          <div id="progress-bar"></div>
+        </div>
+        <div id="progress-stats">
+          <span id="stat-checked">0 checked</span>
+          <span id="stat-instock" class="green">0 in stock</span>
+          <span id="stat-errors" class="orange">0 errors</span>
+        </div>
+        <div id="progress-time">
+          <span id="stat-elapsed">0s elapsed</span>
+          <span id="stat-remaining">estimating…</span>
+        </div>
+        <div id="status-message"></div>
+      </div>
+
+      <!-- HOME LOCATION INFO -->
+      <div id="home-info">
+        <span>📌 Home: </span>
+        <span id="home-coords">Click the map to set location</span>
+      </div>
+    </div>
+
+    <!-- RESULTS TAB -->
+    <div id="tab-results" class="tab-content hidden">
+      <div id="results-empty" class="empty-state">
+        <p>No results yet. Run a scan first.</p>
+      </div>
+      <div id="results-list"></div>
+    </div>
+
+    <!-- DEBUG TAB -->
+    <div id="tab-debug" class="tab-content hidden">
+      <div id="debug-header">
+        <strong>Request Log</strong>
+        <button id="btn-clear-debug" class="btn-sm">Clear</button>
+      </div>
+      <div id="debug-log"></div>
+    </div>
+  </div>
+
+  <!-- HISTORY MODAL -->
+  <div id="history-modal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>Scan History</h2>
+        <button id="btn-close-history" class="btn-close">✕</button>
+      </div>
+      <div id="history-list"></div>
+    </div>
+  </div>
+
+  <!-- BREAKER NOTIFICATION -->
+  <div id="breaker-banner" class="hidden">
+    ⚠️ Rate limited — pausing for <span id="breaker-countdown">0</span>s
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
