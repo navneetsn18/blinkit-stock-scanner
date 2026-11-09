@@ -11,8 +11,7 @@ from typing import Optional
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
-from sse_starlette.sse import EventSourceResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
 from config import settings
 from database import init_db, get_scan, get_scan_blocks, get_all_stores, get_scan_history
@@ -107,11 +106,15 @@ async def scan_events(scan_id: str):
     if not orch:
         raise HTTPException(404, "Scan not active (may be finished or not found)")
 
-    async def generator():
-        async for event in orch.events():
-            yield event
-
-    return EventSourceResponse(generator())
+    return StreamingResponse(
+        orch.events(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        }
+    )
 
 @app.post("/api/scans/{scan_id}/pause")
 async def pause_scan(scan_id: str):

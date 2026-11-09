@@ -70,13 +70,19 @@ class BlinkitAdapter(BaseAdapter):
 
     def __init__(self):
         if not settings.blinkit_auth_token:
-            raise ValueError(
+            logger.warning(
                 "BLINKIT_AUTH_TOKEN is not set in .env. "
-                "Complete Phase 0 (API discovery) first."
+                "Calls to BlinkitAdapter.check() will return error until configured."
             )
         self._client = httpx.AsyncClient(timeout=10.0)
 
     async def check(self, lat: float, lon: float, product_query: str, product_id: str = None) -> CheckResult:
+        if not settings.blinkit_auth_token:
+            return CheckResult(
+                status=BlockStatus.ERROR,
+                error_message="BLINKIT_AUTH_TOKEN is empty in .env. Complete Phase 0 discovery and set credentials in .env",
+                retryable=False
+            )
         headers = _build_headers(lat, lon)
         params = {
             "search_key": product_query,
