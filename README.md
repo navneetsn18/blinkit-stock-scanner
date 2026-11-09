@@ -1,154 +1,109 @@
 # Blinkit Stock Scanner 🛒
 
-> Find the nearest dark store that has your product in stock — automatically.
+> Automatically scan dark stores in expanding rings around your location to find where out-of-stock products are available.
 
-A personal tool that divides the area around your location into a grid, checks each block against Blinkit's availability, and shows live results on a map. Built with Python + FastAPI backend and a plain HTML/Leaflet frontend.
+A complete personal tool implementing **all phases** of the Product Requirements Document (PRD v1.0).
 
 ---
 
-## Quick Start
+## ⚡ Quick Start
 
-### 1. Setup
+From the project root:
+```bash
+cd /Users/navneetsn18/Downloads/blinkit
+bash run.sh
+```
+
+Then open **http://127.0.0.1:8000** in your browser.
+
+*(Or run directly via Python):*
+```bash
+cd backend
+.venv/bin/python3 -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+---
+
+## 💻 Headless CLI Mode (Phase 1)
+
+You can run scans directly in your terminal without opening a browser:
 
 ```bash
 cd backend
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+
+# Search by product name (stops at first hit)
+.venv/bin/python3 cli.py --product "milk" --lat 28.5676 --lon 77.2432 --mode first_hit
+
+# Scan for specific Blinkit Product ID across 5km radius (find all options)
+.venv/bin/python3 cli.py --product "566368" --lat 28.6431 --lon 77.0476 --radius 5.0 --mode find_all
 ```
 
-### 2. Configure
+---
+
+## 🏗️ Architecture & Completed Phases
+
+### **Phase 0 & Phase 2: Real Blinkit Adapter**
+- Extracted endpoints and session patterns directly from real network traffic (`https://blinkit.com/v1/layout/product/{product_id}`).
+- Uses `curl_cffi` Chrome TLS impersonation (`chrome120`) to bypass bot challenge gates.
+- Coordinates injected dynamically into headers and session cookies (`gr_1_lat`, `gr_1_lon`, `lat`, `lon`).
+- Maps responses into four distinct states: `IN_STOCK`, `OUT_OF_STOCK`, `NOT_SERVICEABLE`, `ERROR`.
+- Extracts `merchant_id` (dark store ID), `inventory`, `price`, `mrp`, and product name.
+
+### **Phase 1: Core Engine**
+- `geo.py`: Pure math Haversine distance and outward spiral grid generator.
+- `rate_limiter.py`: Token-bucket rate limiter with jitter and circuit breaker (3-strike auto-cooldown).
+- `MockAdapter`: Simulated Delhi dark stores with realistic zones for offline development.
+
+### **Phase 3: Backend & Persistence**
+- `database.py`: Zero-external-dependency SQLite persistence using Python standard library `sqlite3` + `asyncio.to_thread`.
+- Stores scan runs, block outcomes, dark store centroids, and stock records.
+- Crash recovery: resume interrupted scans seamlessly.
+- Server-Sent Events (SSE) native streaming via FastAPI `StreamingResponse`.
+
+### **Phase 4: Mobile-First Interactive Map UI**
+- Leaflet.js with dark-mode OpenStreetMap tiles.
+- Click to set home pin 🏠 with real-time radius circle rendering.
+- Live block pulse animations (green = in stock, red = out of stock, grey = not serviceable).
+- Ranked results list with distance, price, and one-click **Google Maps navigation links**.
+
+### **Phase 5: Cache, Watch Mode & Telegram Alerts**
+- **FR9 Fast Rescan**: Checks known dark stores' centroids first before running the full block grid (finishes in seconds).
+- **FR10 Watch Mode**: Continuous periodic monitoring (default 20 min) over known store pins.
+- **Telegram Bot Alerts**: Dispatches instant Markdown alerts with Google Maps links when stock appears.
+- **History Modal**: Replays past scans with a single click.
+
+### **Phase 6: Hardening & Testing**
+- Structured `.env` configuration with sanitized loading.
+- 10 comprehensive unit and integration tests passing (`python3 -m unittest tests/test_components.py`).
+- Circuit breaker auto-pauses when repeated 403/429 responses are encountered.
+
+---
+
+## ⚙️ Configuration (`.env`)
+
+```ini
+# --- Real Blinkit Settings ---
+BLINKIT_BASE_URL=https://blinkit.com
+BLINKIT_AUTH_TOKEN=your_token_here
+BLINKIT_SESSION_COOKIE=your_cookie_here
+USE_MOCK_ADAPTER=false
+
+# --- Telegram Notifications (Optional) ---
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
+
+# --- Rate Limiting ---
+MAX_REQUESTS_PER_MINUTE=20
+MIN_DELAY_SECONDS=1.5
+MAX_DELAY_SECONDS=3.0
+```
+
+---
+
+## 🧪 Running Tests
 
 ```bash
-cp ../.env.example .env
-# Edit .env — set USE_MOCK_ADAPTER=true for development
+cd backend
+.venv/bin/python3 -m unittest tests/test_components.py
 ```
-
-### 3. Run
-
-```bash
-# From the backend/ directory, with venv active:
-USE_MOCK_ADAPTER=true uvicorn main:app --host 127.0.0.1 --port 8000 --reload
-```
-
-Open http://127.0.0.1:8000 in Chrome.
-
----
-
-## Usage
-
-1. **Click the map** or **search a place** to set your home location.
-2. Enter a **product name** (e.g. "milk", "eggs").
-3. Choose block size, radius, and mode.
-4. Press **▶ Start Scan**.
-5. Watch blocks color up — green = in stock, red = out of stock.
-6. The **Results** tab shows stores ranked by distance, each with a Google Maps link.
-
----
-
-## Phase 0: Real Blinkit API Discovery
-
-The app ships with a `MockAdapter` (fake Delhi stores). To use the real Blinkit API:
-
-1. Open [blinkit.com](https://blinkit.com) in Chrome, set a location.
-2. Open **DevTools → Network tab**, filter by **Fetch/XHR**.
-3. Search for a product. Find the search request.
-4. Right-click → **Copy as cURL**. Remove your auth token before saving.
-5. Find: URL, method, required headers, how lat/lon is sent.
-6. Compare two locations and confirm different results.
-7. Fill in `backend/adapters/blinkit_adapter.py` with the findings.
-8. Set `USE_MOCK_ADAPTER=false` in `.env` and add your token.
-
-**Key things to discover:**
-- Is lat/lon in headers or query params?
-- Does the response include a `store_id` or `merchant_id`?
-- Is a login session/token required? How long does it last?
-
----
-
-## Architecture
-
-```
-Browser (Leaflet map UI)
-  ↕ HTTP + Server-Sent Events (SSE)
-Local FastAPI Backend (127.0.0.1:8000)
-  ├── Scan Orchestrator    (lifecycle, pause/resume/stop, crash recovery)
-  ├── Grid Service         (generate block centers in a spiral outward)
-  ├── Rate Limiter         (token bucket + circuit breaker)
-  ├── Store Registry       (grouping by store ID, centroids, best pin)
-  ├── SQLite               (scans, blocks, stores, history)
-  └── Provider Adapter ──► Blinkit API (or MockAdapter for dev)
-```
-
-## File Structure
-
-```
-blinkit/
-├── .env.example          ← copy to .env, fill in tokens
-├── .gitignore
-├── README.md
-├── frontend/
-│   ├── index.html        ← full UI (map, panel, results)
-│   ├── style.css         ← dark theme, mobile-first
-│   └── app.js            ← Leaflet map + SSE client + controls
-└── backend/
-    ├── main.py           ← FastAPI app, routes
-    ├── config.py         ← settings from .env
-    ├── models.py         ← Pydantic models
-    ├── geo.py            ← Haversine, grid generation
-    ├── database.py       ← SQLite async CRUD
-    ├── orchestrator.py   ← scan lifecycle, event emitter
-    ├── rate_limiter.py   ← token bucket + circuit breaker
-    ├── store_registry.py ← store grouping and centroids
-    ├── adapters/
-    │   ├── base.py           ← abstract adapter interface
-    │   ├── mock_adapter.py   ← fake Delhi stores (dev/test)
-    │   └── blinkit_adapter.py ← real API (fill in after Phase 0)
-    ├── tests/
-    │   └── test_geo.py    ← unit tests for grid math
-    └── requirements.txt
-```
-
----
-
-## API Reference
-
-| Method | Path | Purpose |
-|--------|------|---------|
-| POST | `/api/scans` | Create and start a scan |
-| GET | `/api/scans/{id}` | Scan state + results |
-| GET | `/api/scans/{id}/events` | SSE stream |
-| POST | `/api/scans/{id}/pause` | Pause |
-| POST | `/api/scans/{id}/resume` | Resume |
-| POST | `/api/scans/{id}/stop` | Stop |
-| GET | `/api/stores` | Known stores |
-| GET | `/api/history` | Last 20 scans |
-| GET | `/api/health` | Liveness + circuit breaker state |
-
----
-
-## Rate Limiting
-
-The scanner is intentionally gentle:
-- **1–2 concurrent requests** max
-- **1.5–3 second randomized delay** between requests
-- **Hard cap: 30 requests/minute**
-- **Circuit breaker**: auto-pauses on 3+ consecutive 429/403 errors, with exponential cooldown starting at 5 minutes
-
----
-
-## Phases Remaining
-
-- **Phase 2**: Fill in `blinkit_adapter.py` after Phase 0 API discovery
-- **Phase 5**: Watch mode (repeat scan at interval) + Telegram notifications
-- **Phase 6**: Hardening, README for token refresh
-
----
-
-## Important Notes
-
-- Tokens go in `.env` only — never logged, never sent to the browser.
-- The server binds to `127.0.0.1` by default (not exposed to the network).
-- This is personal, low-volume use only. See PRD §4 for terms-of-service risk.
-- Results show `checked_at` timestamps — re-verify before travelling to a store.
-
+*(Runs geo tests, MockAdapter, circuit breaker transitions, store centroid clustering, and Blinkit contract parser).*
