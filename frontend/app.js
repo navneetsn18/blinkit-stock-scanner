@@ -626,6 +626,32 @@ async function checkHealth() {
 
 checkHealth();
 
+// ── Load known stores on startup (FR7) ─────────────────────
+async function loadKnownStores() {
+  try {
+    const res = await fetch(`${API_BASE}/api/stores`);
+    const { stores } = await res.json();
+    if (stores && stores.length > 0) {
+      stores.forEach(s => {
+        if (!storeMarkers[s.store_id]) {
+          const icon = L.divIcon({
+            className: '',
+            html: `<div style="background:#334155;color:#e2e8f0;font-size:11px;font-weight:600;padding:3px 6px;border-radius:10px;white-space:nowrap;border:1px solid #475569">🏬 ${s.name || s.store_id}</div>`,
+            iconSize: [0, 0],
+            iconAnchor: [0, 0],
+          });
+          storeMarkers[s.store_id] = L.marker([s.centroid_lat, s.centroid_lon], { icon, zIndexOffset: 200 })
+            .bindPopup(`<b>${s.name || s.store_id}</b><br>Centroid: ${s.centroid_lat.toFixed(4)}, ${s.centroid_lon.toFixed(4)}<br>Samples: ${s.sample_count}`)
+            .addTo(map);
+        }
+      });
+    }
+  } catch (e) {
+    console.debug('Could not load stores on startup:', e);
+  }
+}
+loadKnownStores();
+
 // ── Default to Delhi (home) ───────────────────────────────
 setTimeout(() => {
   if (!homeLat) {
