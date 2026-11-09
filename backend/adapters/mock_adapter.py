@@ -4,16 +4,21 @@ import math
 from models import CheckResult, BlockStatus
 from adapters.base import BaseAdapter
 
-# Fake store zones centered around Delhi
+# Fake store zones centered around Delhi (South and West Delhi)
 MOCK_STORES = [
     {"id": "store_001", "name": "Blinkit Lajpat Nagar",    "lat": 28.5676, "lon": 77.2432, "radius": 2.5},
     {"id": "store_002", "name": "Blinkit South Extension",  "lat": 28.5750, "lon": 77.2200, "radius": 2.0},
     {"id": "store_003", "name": "Blinkit Saket",            "lat": 28.5248, "lon": 77.2135, "radius": 2.0},
     {"id": "store_004", "name": "Blinkit Hauz Khas",        "lat": 28.5444, "lon": 77.2050, "radius": 1.8},
     {"id": "store_005", "name": "Blinkit Vasant Kunj",      "lat": 28.5225, "lon": 77.1570, "radius": 2.2},
+    {"id": "store_006", "name": "Blinkit Uttam Nagar",      "lat": 28.6430, "lon": 77.0470, "radius": 2.5},
+    {"id": "store_007", "name": "Blinkit Janakpuri",        "lat": 28.6219, "lon": 77.0878, "radius": 2.5},
+    {"id": "store_008", "name": "Blinkit Dwarka Sector 6",  "lat": 28.5921, "lon": 77.0601, "radius": 2.8},
 ]
 
 PRODUCTS = {
+    "566368": {"id": "566368", "name": "Philips AC0920/60 Air Purifier (21W, Corded)", "price": 9499.0},
+    "air purifier": {"id": "566368", "name": "Philips AC0920/60 Air Purifier (21W, Corded)", "price": 9499.0},
     "milk": {"id": "prod_milk_001", "name": "Amul Full Cream Milk 1L", "price": 68.0},
     "eggs": {"id": "prod_eggs_001", "name": "Farm Fresh Eggs (12 pcs)", "price": 89.0},
     "bread": {"id": "prod_bread_001", "name": "Britannia 100% Whole Wheat Bread", "price": 42.0},

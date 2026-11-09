@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     port: int = 8000
     debug: bool = True
 
+    default_lat: float = 28.6431676
+    default_lon: float = 77.0476425
     default_block_km: float = 1.5
     default_radius_km: float = 5.0
     max_requests_per_minute: int = 20

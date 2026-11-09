@@ -82,6 +82,10 @@ async def health():
     return {
         "status": "ok",
         "adapter": "mock" if is_mock_enabled() else "blinkit",
+        "default_lat": settings.default_lat,
+        "default_lon": settings.default_lon,
+        "default_radius_km": settings.default_radius_km,
+        "default_block_km": settings.default_block_km,
         "watch_mode_active": watch_service.is_active,
         "circuit_breaker": rate_limiter.get_status(),
     }

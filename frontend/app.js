@@ -621,6 +621,11 @@ async function checkHealth() {
     badge.textContent = h.adapter === 'mock' ? 'MOCK' : 'LIVE';
     badge.style.background = h.adapter === 'mock' ? '#ffd000' : '#22c55e';
     if (h.watch_mode_active) updateWatchUI(true);
+    if (!homeLat && h.default_lat && h.default_lon) {
+      setHome(h.default_lat, h.default_lon);
+      map.setView([h.default_lat, h.default_lon], 13);
+      setStatus(`📍 Home location loaded from .env: ${h.default_lat.toFixed(4)}, ${h.default_lon.toFixed(4)}`);
+    }
   } catch {}
 }
 
