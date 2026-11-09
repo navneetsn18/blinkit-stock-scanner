@@ -24,7 +24,7 @@ let isPaused = false;
 
 // ── Map setup ─────────────────────────────────────────────
 const map = L.map('map', {
-  center: [28.5700, 77.2100],
+  center: [28.6432, 77.0476],
   zoom: 13,
   zoomControl: true,
 });
@@ -32,6 +32,9 @@ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '© OpenStreetMap contributors',
   maxZoom: 18,
 }).addTo(map);
+
+window.addEventListener('resize', () => map.invalidateSize());
+setTimeout(() => map.invalidateSize(), 250);
 
 // ── Block colors ─────────────────────────────────────────
 const BLOCK_COLORS = {
@@ -129,14 +132,7 @@ async function searchPlace() {
 // ── Tabs ──────────────────────────────────────────────────
 document.querySelectorAll('.tab-btn').forEach(btn => {
   btn.addEventListener('click', () => {
-    const tab = btn.dataset.tab;
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active', 'hidden'), c => c.classList.add('hidden'));
-    btn.classList.add('active');
-    document.querySelectorAll('.tab-content').forEach(c => {
-      if (c.id === 'tab-' + tab) { c.classList.remove('hidden'); c.classList.add('active'); }
-      else { c.classList.remove('active'); c.classList.add('hidden'); }
-    });
+    switchTab(btn.dataset.tab);
   });
 });
 
@@ -616,17 +612,53 @@ document.getElementById('btn-test-telegram').addEventListener('click', async () 
 async function checkHealth() {
   try {
     const res = await fetch(`${API_BASE}/api/health`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const h = await res.json();
     const badge = document.getElementById('adapter-badge');
     badge.textContent = h.adapter === 'mock' ? 'MOCK' : 'LIVE';
     badge.style.background = h.adapter === 'mock' ? '#ffd000' : '#22c55e';
+    badge.style.color = h.adapter === 'mock' ? '#000' : '#fff';
     if (h.watch_mode_active) updateWatchUI(true);
+
+    if (h.default_radius_km) {
+      const radSelect = document.getElementById('radius');
+      if (radSelect) {
+        if (![...radSelect.options].some(o => parseFloat(o.value) === parseFloat(h.default_radius_km))) {
+          const opt = document.createElement('option');
+          opt.value = h.default_radius_km;
+          opt.textContent = `${h.default_radius_km} km`;
+          radSelect.appendChild(opt);
+        }
+        radSelect.value = String(h.default_radius_km);
+      }
+    }
+
+    if (h.default_block_km) {
+      const blockSelect = document.getElementById('block-size');
+      if (blockSelect) {
+        if (![...blockSelect.options].some(o => parseFloat(o.value) === parseFloat(h.default_block_km))) {
+          const opt = document.createElement('option');
+          opt.value = h.default_block_km;
+          opt.textContent = `${h.default_block_km} km`;
+          blockSelect.appendChild(opt);
+        }
+        blockSelect.value = String(h.default_block_km);
+      }
+    }
+
+    const prodInput = document.getElementById('product-input');
+    if (prodInput && !prodInput.value) {
+      prodInput.value = '566368';
+    }
+
     if (!homeLat && h.default_lat && h.default_lon) {
       setHome(h.default_lat, h.default_lon);
       map.setView([h.default_lat, h.default_lon], 13);
-      setStatus(`📍 Home location loaded from .env: ${h.default_lat.toFixed(4)}, ${h.default_lon.toFixed(4)}`);
+      setStatus(`📍 Ready. Home pin centered from .env (${h.default_lat.toFixed(4)}, ${h.default_lon.toFixed(4)})`);
     }
-  } catch {}
+  } catch (err) {
+    setStatus('⚠️ Backend not reachable. Ensure the server is running on http://127.0.0.1:8000', 'orange');
+  }
 }
 
 checkHealth();

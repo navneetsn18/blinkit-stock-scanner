@@ -64,7 +64,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-frontend_path = os.path.join(os.path.dirname(__file__), "..", "frontend")
+frontend_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "frontend"))
 if os.path.exists(frontend_path):
     app.mount("/static", StaticFiles(directory=frontend_path), name="static")
 
@@ -75,6 +75,22 @@ async def root():
     if os.path.exists(index_path):
         return FileResponse(index_path)
     return {"status": "ok", "message": "Blinkit Stock Scanner API"}
+
+
+@app.get("/style.css")
+async def get_css():
+    css_path = os.path.join(frontend_path, "style.css")
+    if os.path.exists(css_path):
+        return FileResponse(css_path, media_type="text/css")
+    raise HTTPException(404, "style.css not found")
+
+
+@app.get("/app.js")
+async def get_js():
+    js_path = os.path.join(frontend_path, "app.js")
+    if os.path.exists(js_path):
+        return FileResponse(js_path, media_type="application/javascript")
+    raise HTTPException(404, "app.js not found")
 
 
 @app.get("/api/health")
