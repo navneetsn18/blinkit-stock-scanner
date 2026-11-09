@@ -1,4 +1,8 @@
+from pathlib import Path
 from pydantic_settings import BaseSettings
+
+_BASE_DIR = Path(__file__).resolve().parent
+_ROOT_DIR = _BASE_DIR.parent
 
 class Settings(BaseSettings):
     blinkit_base_url: str = "https://blinkit.com"
@@ -29,7 +33,7 @@ class Settings(BaseSettings):
     watch_mode_interval_minutes: int = 20
 
     class Config:
-        env_file = ".env"
+        env_file = (_ROOT_DIR / ".env", _BASE_DIR / ".env", ".env")
         env_file_encoding = "utf-8"
         extra = "ignore"
 
