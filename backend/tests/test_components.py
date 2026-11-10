@@ -179,6 +179,32 @@ class TestBlinkitComponents(unittest.TestCase):
         res = adapter._parse_product_response({"response": {}}, "milk", None)
         self.assertEqual(res.status, BlockStatus.NOT_SERVICEABLE)
 
+    def test_blinkit_adapter_custom_and_auto_init(self):
+        # Empty / auto-session init
+        auto_adapter = BlinkitAdapter(auth_token="", session_cookie="", device_id="", session_uuid="")
+        self.assertTrue(len(auto_adapter.device_id) > 0)
+        self.assertTrue(len(auto_adapter.session_uuid) > 0)
+        auto_adapter._sync_location_cookies(28.64, 77.04)
+        headers = auto_adapter._build_headers(28.64, 77.04, "561268")
+        self.assertEqual(headers["access_token"], "null")
+        self.assertEqual(headers["lat"], "28.640000")
+
+        # Explicit user_config init (as called from main.build_adapter)
+        from main import build_adapter
+        from models import UserConfig
+        cfg = UserConfig(
+            auth_token="tok_123",
+            session_cookie="_cfuvid=abc; gr_1_lat=1.0; gr_1_lon=2.0",
+            device_id="dev_xyz",
+            session_uuid="uuid_999",
+            use_mock_adapter=False,
+        )
+        built = build_adapter(cfg)
+        self.assertIsInstance(built, BlinkitAdapter)
+        self.assertEqual(built.auth_token, "tok_123")
+        self.assertEqual(built.device_id, "dev_xyz")
+        self.assertEqual(built.session_uuid, "uuid_999")
+
 
 if __name__ == "__main__":
     unittest.main()

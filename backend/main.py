@@ -32,6 +32,12 @@ class TelegramTestRequest(BaseModel):
     bot_token: Optional[str] = None
     chat_id: Optional[str] = None
 
+
+class BlinkitTestRequest(BaseModel):
+    lat: float = 28.643168
+    lon: float = 77.047642
+    user_config: Optional[UserConfig] = None
+
 # Check if mock adapter is requested via env or config
 def is_mock_enabled() -> bool:
     env_val = os.environ.get("USE_MOCK_ADAPTER")
@@ -130,13 +136,14 @@ async def health():
 @app.get("/api/config/defaults")
 async def get_config_defaults():
     return {
-        "auth_token": settings.blinkit_auth_token,
-        "session_cookie": settings.blinkit_session_cookie,
-        "device_id": settings.blinkit_device_id,
-        "session_uuid": settings.blinkit_session_uuid,
+        "auth_token": "",
+        "session_cookie": "",
+        "device_id": "",
+        "session_uuid": "",
         "use_mock_adapter": is_mock_enabled(),
-        "telegram_bot_token": settings.telegram_bot_token,
-        "telegram_chat_id": settings.telegram_chat_id,
+        "telegram_bot_token": "",
+        "telegram_chat_id": "",
+        "auto_session_supported": True,
         "default_lat": settings.default_lat,
         "default_lon": settings.default_lon,
         "default_block_km": settings.default_block_km,
@@ -271,6 +278,35 @@ async def telegram_test(body: Optional[TelegramTestRequest] = None):
     chat_id = body.chat_id if body else None
     result = await test_telegram_connection(bot_token=token, chat_id=chat_id)
     return result
+
+
+@app.post("/api/blinkit/session/test")
+async def blinkit_session_test(body: Optional[BlinkitTestRequest] = None):
+    """Test live Blinkit auto-session (or custom cookies) at the given coordinates."""
+    from adapters.blinkit_adapter import BlinkitAdapter
+    cfg = body.user_config if body else None
+    lat = body.lat if body else settings.default_lat
+    lon = body.lon if body else settings.default_lon
+    adapter = BlinkitAdapter(
+        auth_token=cfg.auth_token if (cfg and cfg.auth_token) else None,
+        session_cookie=cfg.session_cookie if (cfg and cfg.session_cookie) else None,
+        device_id=cfg.device_id if (cfg and cfg.device_id) else None,
+        session_uuid=cfg.session_uuid if (cfg and cfg.session_uuid) else None,
+    )
+    try:
+        res = await adapter.check(lat, lon, "561268", "561268")
+        cookies = list(adapter._session.cookies.keys()) if adapter._session else []
+        ok = res.status.value in ("IN_STOCK", "OUT_OF_STOCK", "NOT_SERVICEABLE")
+        return {
+            "ok": ok,
+            "status": res.status.value,
+            "product_name": res.product_name,
+            "store_name": res.store_name,
+            "cookies_acquired": cookies,
+            "error": res.error_message,
+        }
+    finally:
+        await adapter.close()
 
 
 if __name__ == "__main__":

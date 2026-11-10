@@ -742,6 +742,9 @@ async function startScan() {
       use_mock_adapter: userConfig.useMockAdapter,
       telegram_bot_token: userConfig.telegramBotToken || null,
       telegram_chat_id: userConfig.telegramChatId || null,
+      min_delay_seconds: userConfig.minDelaySeconds ?? null,
+      max_delay_seconds: userConfig.maxDelaySeconds ?? null,
+      max_requests_per_minute: userConfig.maxRequestsPerMinute ?? null,
     }
   };
 
@@ -1320,12 +1323,12 @@ function updateAdapterBadge() {
     badge.textContent = 'LIVE (Custom)';
     badge.style.background = '#38bdf8';
     badge.style.color = '#000';
-    badge.title = 'Live API: Using your personal browser cookies';
+    badge.title = 'Live API: Using your custom browser cookies';
   } else {
-    badge.textContent = 'LIVE';
+    badge.textContent = 'LIVE (Auto)';
     badge.style.background = '#22c55e';
     badge.style.color = '#fff';
-    badge.title = 'Live API: Using server environment';
+    badge.title = 'Live API: Zero-config automatic Blinkit session';
   }
 }
 
@@ -1338,6 +1341,39 @@ function initSettingsModal() {
   const btnTestTg = document.getElementById('btn-test-tg-settings');
   const btnUseCoords = document.getElementById('btn-use-pin-coords');
   const btnOpenGuide = document.getElementById('btn-open-guide-from-settings');
+  const btnTestBlinkit = document.getElementById('btn-test-blinkit-session');
+
+  if (btnTestBlinkit) {
+    btnTestBlinkit.addEventListener('click', async () => {
+      const statusEl = document.getElementById('blinkit-test-status');
+      statusEl.innerHTML = '<span style="color:var(--text-muted)">⏳ Connecting to Blinkit & acquiring session cookies…</span>';
+      try {
+        const res = await fetch(`${API_BASE}/api/blinkit/session/test`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            lat: homeLat || 28.643168,
+            lon: homeLon || 77.047642,
+            user_config: {
+              auth_token: document.getElementById('cfg-token').value.trim() || null,
+              session_cookie: document.getElementById('cfg-cookie').value.trim() || null,
+              device_id: document.getElementById('cfg-device-id').value.trim() || null,
+              session_uuid: document.getElementById('cfg-session-uuid').value.trim() || null,
+            }
+          }),
+        });
+        const d = await res.json();
+        if (d.ok) {
+          const cookiesStr = (d.cookies_acquired || []).join(', ') || 'active';
+          statusEl.innerHTML = `<span style="color:var(--green)">✅ Live session OK! Verified <b>${d.product_name || '561268'}</b> (${d.status}) · Cookies: <code>${cookiesStr}</code></span>`;
+        } else {
+          statusEl.innerHTML = `<span style="color:var(--orange)">⚠️ Check returned ${d.status}: ${d.error || 'Try adding a custom Cookie or switching to Mock mode'}</span>`;
+        }
+      } catch (err) {
+        statusEl.innerHTML = `<span style="color:var(--red)">❌ Error: ${err.message}</span>`;
+      }
+    });
+  }
 
   if (btnSettings) {
     btnSettings.addEventListener('click', () => {
@@ -1481,8 +1517,8 @@ async function seedSettingsFromServerDefaults() {
       useMockAdapter: d.use_mock_adapter || false,
       sessionCookie: d.session_cookie || '',
       authToken: d.auth_token || '',
-      deviceId: d.device_id || 'e404f0500c9f9a9c',
-      sessionUuid: d.session_uuid || '49533066-1615-4f6c-85ce-80a9db84f21d',
+      deviceId: d.device_id || '',
+      sessionUuid: d.session_uuid || '',
       telegramBotToken: d.telegram_bot_token || '',
       telegramChatId: d.telegram_chat_id || '',
       defaultLat: d.default_lat || 28.643168,

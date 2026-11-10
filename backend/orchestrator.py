@@ -24,7 +24,7 @@ from database import (
     create_scan, insert_blocks, update_block, update_scan,
     get_scan, get_pending_blocks, get_scan_blocks, get_all_stores
 )
-from rate_limiter import rate_limiter, BreakerState
+from rate_limiter import rate_limiter, RateLimiter, BreakerState
 from store_registry import StoreRegistry
 from notifications import send_telegram_alert
 
@@ -70,6 +70,14 @@ class ScanOrchestrator:
         self.user_config = user_config or {}
         self.user_telegram_bot_token = self.user_config.get("telegram_bot_token")
         self.user_telegram_chat_id = self.user_config.get("telegram_chat_id")
+        if any(self.user_config.get(k) is not None for k in ("max_requests_per_minute", "min_delay_seconds", "max_delay_seconds")):
+            self._limiter = RateLimiter(
+                max_requests_per_minute=self.user_config.get("max_requests_per_minute"),
+                min_delay_seconds=self.user_config.get("min_delay_seconds"),
+                max_delay_seconds=self.user_config.get("max_delay_seconds"),
+            )
+        else:
+            self._limiter = rate_limiter
         self._paused = False
         self._stopped = False
         self._event_queue: asyncio.Queue = asyncio.Queue()
@@ -203,8 +211,8 @@ class ScanOrchestrator:
                     self._emit("paused", {"scan_id": self.scan_id})
                     await asyncio.sleep(1)
 
-                if rate_limiter.breaker_state == BreakerState.OPEN:
-                    status = rate_limiter.get_status()
+                if self._limiter.breaker_state == BreakerState.OPEN:
+                    status = self._limiter.get_status()
                     self._emit("breaker_open", {
                         "scan_id": self.scan_id,
                         "cooldown_remaining": status["cooldown_remaining"],
@@ -231,10 +239,10 @@ class ScanOrchestrator:
                 )
 
                 if result.status == BlockStatus.ERROR:
-                    rate_limiter.record_failure(is_rate_limit=is_rate_error)
+                    self._limiter.record_failure(is_rate_limit=is_rate_error)
                     self._error_count += 1
                 else:
-                    rate_limiter.record_success()
+                    self._limiter.record_success()
 
                 store_event = None
                 if result.store_id and result.store_id != "blinkit_store" and not str(result.store_id).startswith("dummy"):
@@ -340,12 +348,17 @@ class ScanOrchestrator:
             self._emit("error", {"scan_id": self.scan_id, "message": str(e)})
         finally:
             _active_scans.pop(self.scan_id, None)
+            if hasattr(self.adapter, "close"):
+                try:
+                    await self.adapter.close()
+                except Exception:
+                    pass
 
     async def _check_with_retry(self, block: dict) -> CheckResult:
         delays = [2, 4, 8]
         last_result = None
         for attempt, delay in enumerate(delays + [None]):
-            await rate_limiter.acquire()
+            await self._limiter.acquire()
             result = await self.adapter.check(
                 block["center_lat"], block["center_lon"],
                 self.product_query, self.product_id

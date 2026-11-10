@@ -15,10 +15,21 @@ class BreakerState(str, Enum):
 class RateLimiter:
     """Token bucket rate limiter with circuit breaker."""
 
-    def __init__(self):
-        self._tokens = settings.max_requests_per_minute
-        self._max_tokens = settings.max_requests_per_minute
-        self._refill_rate = settings.max_requests_per_minute / 60.0
+    def __init__(
+        self,
+        max_requests_per_minute: int = None,
+        min_delay_seconds: float = None,
+        max_delay_seconds: float = None,
+    ):
+        self._max_rpm = max_requests_per_minute or settings.max_requests_per_minute
+        self._min_delay = min_delay_seconds if min_delay_seconds is not None else settings.min_delay_seconds
+        self._max_delay = max_delay_seconds if max_delay_seconds is not None else settings.max_delay_seconds
+        if self._max_delay < self._min_delay:
+            self._max_delay = self._min_delay
+
+        self._tokens = self._max_rpm
+        self._max_tokens = self._max_rpm
+        self._refill_rate = self._max_rpm / 60.0
         self._last_refill = time.monotonic()
         self._lock = asyncio.Lock()
 
@@ -49,7 +60,7 @@ class RateLimiter:
             await asyncio.sleep(0.1)
         
         # Add human-like jitter between requests
-        delay = random.uniform(settings.min_delay_seconds, settings.max_delay_seconds)
+        delay = random.uniform(self._min_delay, self._max_delay)
         await asyncio.sleep(delay)
 
     async def _check_breaker(self):

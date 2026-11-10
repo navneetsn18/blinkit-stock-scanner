@@ -204,10 +204,11 @@
 
       <!-- BLINKIT TAB -->
       <div id="stab-blinkit" class="stab-content active">
-        <div class="settings-banner">
-          <span>💡 <b>Personal Mode:</b> Settings are securely saved in your browser's local storage. Each user can configure their own cookies or toggle Mock mode.</span>
-          <button type="button" id="btn-open-guide-from-settings" class="btn-xs-accent">📖 View Extraction Guide</button>
+        <div class="settings-banner" style="background:#052e16;border-color:#16a34a;color:#bbf7d0">
+          <span>🚀 <b>Zero-Setup Auto-Session Active:</b> The app automatically acquires live Blinkit & Cloudflare session cookies — no manual cookie copy needed!</span>
+          <button type="button" id="btn-test-blinkit-session" class="btn-xs-accent">⚡ Test Live Session</button>
         </div>
+        <div id="blinkit-test-status" style="font-size:12px;margin-top:-4px"></div>
 
         <div class="form-group">
           <label>Adapter Mode</label>
@@ -224,25 +225,25 @@
         </div>
 
         <div class="form-group">
-          <label>Blinkit Session Cookie <span class="label-sub">(Captures `_cfuvid`, `gr_1_lat`, `gr_1_lon`, tokens)</span></label>
-          <textarea id="cfg-cookie" rows="4" placeholder="Paste full Cookie header from Chrome DevTools: gr_1_deviceId=...; _cfuvid=...; gr_1_lat=28.64; gr_1_lon=77.04;"></textarea>
-          <span class="input-hint">Required for live Blinkit layout requests. See the Guide for step-by-step instructions.</span>
+          <label>Session Cookie <span class="label-sub">(Optional Override — leave blank for automatic session)</span></label>
+          <textarea id="cfg-cookie" rows="3" placeholder="Leave blank for automatic Blinkit session. Only paste Chrome DevTools Cookie if you want to override with a logged-in account."></textarea>
+          <span class="input-hint">Settings are saved in your browser's localStorage. <button type="button" id="btn-open-guide-from-settings" class="btn-link" style="color:var(--accent);font-size:11px">Open Setup Guide</button></span>
         </div>
 
         <div class="form-row">
           <div class="form-group half">
-            <label>Auth Token <span class="label-sub">(Optional auth_key)</span></label>
-            <input id="cfg-token" type="text" placeholder="e.g. c761ec3633c22af..." />
+            <label>Auth Token <span class="label-sub">(Optional)</span></label>
+            <input id="cfg-token" type="text" placeholder="Auto-handled (leave blank)" />
           </div>
           <div class="form-group half">
-            <label>Device ID</label>
-            <input id="cfg-device-id" type="text" placeholder="e.g. e404f0500c9f9a9c" />
+            <label>Device ID <span class="label-sub">(Optional)</span></label>
+            <input id="cfg-device-id" type="text" placeholder="Auto-generated if blank" />
           </div>
         </div>
 
         <div class="form-group">
-          <label>Session UUID</label>
-          <input id="cfg-session-uuid" type="text" placeholder="e.g. 49533066-1615-4f6c-85ce-80a9db84f21d" />
+          <label>Session UUID <span class="label-sub">(Optional)</span></label>
+          <input id="cfg-session-uuid" type="text" placeholder="Auto-generated if blank" />
         </div>
       </div>
 
@@ -319,30 +320,24 @@
 
       <!-- GUIDE TAB 1 -->
       <div id="gtab-g-blinkit" class="gtab-content active">
-        <h3>How to capture Blinkit Cookie in 60 seconds:</h3>
+        <div class="guide-tip" style="border-color:var(--green);background:#052e16;color:#bbf7d0;margin-top:0;margin-bottom:10px">
+          <b>🚀 Zero-Setup Automatic Mode:</b> You do <b>NOT</b> need to manually copy cookies! The scanner automatically establishes a browser TLS session with Blinkit, acquires Cloudflare cookies (<code>__cf_bm</code>, <code>_cfuvid</code>), and injects your scan coordinates automatically.
+        </div>
+        <h3>Optional: Manual Chrome Cookie Override (only if you want a custom account)</h3>
         <ol class="guide-steps">
           <li>
-            <b>Open Blinkit in your browser:</b> Go to <a href="https://blinkit.com" target="_blank" style="color:var(--accent)">blinkit.com</a> and sign in with your phone number. Set your delivery location.
+            <b>Open Blinkit in your browser:</b> Go to <a href="https://blinkit.com" target="_blank" style="color:var(--accent)">blinkit.com</a> and sign in with your phone number.
           </li>
           <li>
-            <b>Open Developer Tools:</b> Press <kbd>F12</kbd> (or <kbd>Cmd</kbd> + <kbd>Option</kbd> + <kbd>I</kbd> on Mac). Switch to the <b>Network</b> tab.
+            <b>Open Developer Tools:</b> Press <kbd>F12</kbd> (or <kbd>Cmd</kbd> + <kbd>Option</kbd> + <kbd>I</kbd> on Mac) and switch to the <b>Network</b> tab.
           </li>
           <li>
-            <b>Filter requests:</b> In the filter box at the top of Network tab, type <code>layout</code> or <code>product</code>.
+            <b>Filter requests:</b> Type <code>layout</code> or <code>product</code> in the filter box, then click any product on Blinkit.
           </li>
           <li>
-            <b>Refresh or click a product:</b> Click any item on the Blinkit page. You will see requests like <code>product/{id}</code> or <code>search?q=...</code>.
-          </li>
-          <li>
-            <b>Copy the Cookie header:</b> Click that request, scroll down to the <b>Request Headers</b> section, right-click the <code>Cookie:</code> line and select <b>Copy value</b>.
-          </li>
-          <li>
-            <b>Paste into Settings:</b> Click <b>⚙️ Settings</b> in this scanner app and paste it into the <b>Session Cookie</b> field. Click <b>Save</b>!
+            <b>Copy the Cookie header:</b> Click the request, scroll to <b>Request Headers</b>, copy the <code>Cookie:</code> value, and paste it into <b>⚙️ Settings &gt; Session Cookie</b>.
           </li>
         </ol>
-        <div class="guide-tip">
-          <b>Why is this needed?</b> Blinkit uses Cloudflare and geo-cookies (`gr_1_lat`, `gr_1_lon`, `_cfuvid`) to route to real local dark stores. This scanner impersonates a genuine browser fingerprint with your session so you get 100% authentic stock status!
-        </div>
       </div>
 
       <!-- GUIDE TAB 2 -->
