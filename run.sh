@@ -4,14 +4,15 @@
 
 set -e
 
-BACKEND_DIR="$(dirname "$0")/backend"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+BACKEND_DIR="$SCRIPT_DIR/backend"
 VENV_DIR="$BACKEND_DIR/.venv"
-ENV_FILE="$BACKEND_DIR/../.env"
+ENV_FILE="$SCRIPT_DIR/.env"
 
 # 1. Create .env if missing
 if [ ! -f "$ENV_FILE" ]; then
   echo "📋 Creating .env from .env.example..."
-  cp "$(dirname "$0")/.env.example" "$ENV_FILE"
+  cp "$SCRIPT_DIR/.env.example" "$ENV_FILE"
   echo "✅ .env created. Edit it to add real Blinkit tokens later."
 fi
 
@@ -21,22 +22,21 @@ if [ ! -d "$VENV_DIR" ]; then
   python3 -m venv "$VENV_DIR"
 fi
 
-# 3. Activate venv
-source "$VENV_DIR/bin/activate"
+# 3. Check and install dependencies only if needed
+if ! "$VENV_DIR/bin/python3" -c "import fastapi, uvicorn, curl_cffi, pydantic_settings" 2>/dev/null; then
+  echo "📦 Installing dependencies into virtual environment..."
+  "$VENV_DIR/bin/pip" install -q -r "$BACKEND_DIR/requirements.txt"
+fi
 
-# 4. Install dependencies
-echo "📦 Installing dependencies..."
-pip install -q -r "$BACKEND_DIR/requirements.txt"
-
-# 5. Run the server
+# 4. Run the server
 echo ""
 echo "🚀 Starting Blinkit Stock Scanner..."
 echo "   URL:  http://127.0.0.1:8000"
-echo "   (Set USE_MOCK_ADAPTER=false in .env to use live Blinkit API)"
+echo "   (Edit .env to toggle live Blinkit API or change default coordinates)"
 echo ""
 echo "   Press Ctrl+C to stop."
 echo ""
 
 cd "$BACKEND_DIR"
-"$VENV_DIR/bin/python3" -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
+exec "$VENV_DIR/bin/python3" -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 
