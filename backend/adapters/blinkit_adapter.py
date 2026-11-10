@@ -171,30 +171,64 @@ class BlinkitAdapter(BaseAdapter):
                 merchant_id = str(common["merchant_id"])
                 break
 
-        # 2. Extract SEO metadata (name, price, mrp, inventory)
+        # 2. Extract Product Name (from snippet title first, then SEO)
+        product_name = None
+        for s in snippets:
+            t = s.get("tracking", {}).get("widget_meta", {}).get("child_widget_title")
+            if t:
+                product_name = t
+                break
         seo = response_obj.get("tracking", {}).get("le_meta", {}).get("custom_data", {}).get("seo", {})
-        product_name = seo.get("product_name") or query
-        price = seo.get("price")
-        inventory = seo.get("inventory")
+        if not product_name:
+            product_name = seo.get("product_name") or query
 
-        # 3. Check snippets if SEO inventory missing
-        if inventory is None:
+        # 3. Extract Add to Cart (ATC) Strip & Stock signals
+        atc_data = None
+        for s in snippets:
+            if s.get("widget_type") == "product_atc_strip" or s.get("tracking", {}).get("widget_meta", {}).get("widget_name") == "product_atc_strip":
+                atc_data = s.get("data", {})
+                break
+
+        if not atc_data:
             for s in snippets:
-                common = s.get("tracking", {}).get("common_attributes", {})
-                if "inventory" in common:
-                    inventory = common["inventory"]
+                d = s.get("data", {})
+                if "is_sold_out" in d or "product_state" in d:
+                    atc_data = d
                     break
 
-        # If still None, look for out_of_stock state indicators
         is_in_stock = False
-        if inventory is not None:
-            is_in_stock = (inventory > 0)
+        price = seo.get("price")
+
+        if atc_data:
+            is_sold_out = atc_data.get("is_sold_out")
+            product_state = str(atc_data.get("product_state", "")).lower()
+            inv = atc_data.get("inventory")
+
+            # Extract price from ATC strip normal_price text if available
+            norm_price = atc_data.get("normal_price")
+            if isinstance(norm_price, dict) and norm_price.get("text"):
+                import re
+                clean_p = re.sub(r"[^\d.]", "", norm_price["text"])
+                if clean_p:
+                    try:
+                        price = float(clean_p)
+                    except ValueError:
+                        pass
+
+            # Availability: Blinkit shows Add to Cart button only when is_sold_out is False and product_state == 'available'
+            if is_sold_out is True:
+                is_in_stock = False
+            elif product_state in ("back_soon", "sold_out", "out_of_stock"):
+                is_in_stock = False
+            elif product_state == "available" or is_sold_out is False:
+                is_in_stock = True
+            elif inv is not None:
+                is_in_stock = (inv > 0)
         else:
-            # Check snippet state
-            for s in snippets:
-                if s.get("data", {}).get("state") == "in_stock":
-                    is_in_stock = True
-                    break
+            # Fallback to SEO metadata inventory if ATC strip not returned
+            seo_inv = seo.get("inventory")
+            if seo_inv is not None:
+                is_in_stock = (seo_inv > 0)
 
         store_name = f"Blinkit Store #{merchant_id}" if merchant_id else "Blinkit Dark Store"
 
