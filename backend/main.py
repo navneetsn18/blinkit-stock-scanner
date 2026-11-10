@@ -119,6 +119,7 @@ async def create_scan_endpoint(body: ScanCreate):
         "radius_km": body.radius_km,
         "mode": body.mode.value,
         "fast_rescan": body.fast_rescan,
+        "bounds": body.bounds.model_dump() if body.bounds else None,
     })
     return {"scan_id": scan_id}
 

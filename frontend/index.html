@@ -23,6 +23,18 @@
   <!-- MAP -->
   <div id="map"></div>
 
+  <!-- FLOATING MAP DRAW CONTROLS -->
+  <div id="map-draw-controls">
+    <button id="btn-draw-area" class="btn-tool" title="Click and drag on map to mark search area">📐 Mark Search Area</button>
+    <button id="btn-clear-area" class="btn-tool hidden" title="Clear marked area and restore circle">✕ Clear Area</button>
+  </div>
+
+  <!-- DRAW INSTRUCTION BANNER -->
+  <div id="draw-instruction-banner" class="hidden">
+    <span>🖱️ <b>Click and drag on map</b> to mark down your search area</span>
+    <button id="btn-cancel-draw" class="btn-xs">✕ Cancel</button>
+  </div>
+
   <!-- BOTTOM PANEL / SIDE PANEL -->
   <div id="panel">
     <div id="panel-drag-handle"></div>
@@ -59,7 +71,7 @@
             <option value="2.0">2.0 km</option>
           </select>
         </div>
-        <div class="form-group half">
+        <div class="form-group half" id="radius-group">
           <label>Max radius (km)</label>
           <select id="radius">
             <option value="3">3 km</option>
@@ -68,6 +80,14 @@
             <option value="12">12 km</option>
           </select>
         </div>
+      </div>
+      <!-- CUSTOM AREA NOTIFICATION CARD -->
+      <div id="custom-area-card" class="area-card hidden">
+        <div class="area-card-header">
+          <span>🔲 <b>Marked Search Area Active</b></span>
+          <button id="btn-remove-area" class="btn-link">✕ Clear</button>
+        </div>
+        <div id="custom-area-details" class="area-card-body"></div>
       </div>
       <div class="form-group">
         <label>Mode</label>

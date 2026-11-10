@@ -371,6 +371,103 @@ select option { background: var(--surface2); }
 }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 
+/* ===== MAP DRAW CONTROLS & BANNERS ===== */
+#map-draw-controls {
+  position: fixed;
+  top: calc(var(--topbar-height) + 12px);
+  left: 12px;
+  z-index: 400;
+  display: flex;
+  gap: 8px;
+}
+
+.btn-tool {
+  background: var(--surface2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+  transition: all var(--transition);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.btn-tool:hover { background: var(--surface3); border-color: var(--accent); }
+.btn-tool.active { background: var(--accent); color: #000; border-color: var(--accent); }
+.btn-tool.hidden { display: none; }
+
+#draw-instruction-banner {
+  position: fixed;
+  top: calc(var(--topbar-height) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: #1e293b;
+  border: 1px solid #ffd000;
+  color: #fff;
+  padding: 8px 16px;
+  border-radius: 20px;
+  font-size: 13px;
+  font-weight: 500;
+  z-index: 600;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.6);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  animation: fadeIn 0.3s ease;
+}
+#draw-instruction-banner.hidden { display: none; }
+
+.btn-xs {
+  background: #334155;
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  padding: 3px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.btn-xs:hover { background: #475569; }
+
+/* Custom Area Card in Scan Tab */
+.area-card {
+  background: #172554;
+  border: 1px solid #3b82f6;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-top: 6px;
+  animation: fadeIn 0.3s ease;
+}
+.area-card.hidden { display: none; }
+.area-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  color: #93c5fd;
+  margin-bottom: 4px;
+}
+.area-card-body {
+  font-size: 12px;
+  color: #bfdbfe;
+}
+.btn-link {
+  background: none;
+  border: none;
+  color: #f87171;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+.btn-link:hover { text-decoration: underline; }
+
+.map-crosshair, .map-crosshair .leaflet-container {
+  cursor: crosshair !important;
+}
+
 /* ===== LEAFLET OVERRIDES ===== */
 .leaflet-container { background: #1a1a1a; }
 .leaflet-tile { filter: brightness(0.75) saturate(0.9); }

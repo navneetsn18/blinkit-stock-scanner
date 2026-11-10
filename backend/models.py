@@ -61,6 +61,12 @@ class StoreInfo(BaseModel):
     in_stock: Optional[bool] = None
     price: Optional[float] = None
 
+class AreaBounds(BaseModel):
+    north: float
+    south: float
+    east: float
+    west: float
+
 class ScanCreate(BaseModel):
     home_lat: float
     home_lon: float
@@ -70,6 +76,7 @@ class ScanCreate(BaseModel):
     radius_km: float = 5.0
     mode: ScanMode = ScanMode.FIRST_HIT
     fast_rescan: bool = True
+    bounds: Optional[AreaBounds] = None
 
 class ScanResponse(BaseModel):
     id: str

@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from typing import AsyncIterator, Optional, Dict
 import json
 
-from geo import generate_grid, haversine
+from geo import generate_grid, generate_bounds_grid, haversine
 from models import BlockStatus, ScanMode, ScanStatus, CheckResult
 from database import (
     create_scan, insert_blocks, update_block, update_scan,
@@ -356,7 +356,23 @@ class ScanOrchestrator:
 async def create_and_start_scan(adapter, data: dict) -> str:
     scan_id = str(uuid.uuid4())
     now = now_iso()
-    blocks = generate_grid(data["home_lat"], data["home_lon"], data["block_km"], data["radius_km"])
+    bounds = data.get("bounds")
+    if bounds:
+        blocks = generate_bounds_grid(
+            north=bounds["north"],
+            south=bounds["south"],
+            east=bounds["east"],
+            west=bounds["west"],
+            block_km=data["block_km"],
+            origin_lat=data["home_lat"],
+            origin_lon=data["home_lon"],
+        )
+        mid_lat = (bounds["north"] + bounds["south"]) / 2.0
+        mid_lon = (bounds["east"] + bounds["west"]) / 2.0
+        radius_km = haversine(data["home_lat"], data["home_lon"], bounds["north"], bounds["east"])
+    else:
+        blocks = generate_grid(data["home_lat"], data["home_lon"], data["block_km"], data["radius_km"])
+        radius_km = data["radius_km"]
 
     scan_data = {
         "home_lat": data["home_lat"],
@@ -364,7 +380,7 @@ async def create_and_start_scan(adapter, data: dict) -> str:
         "product_query": data["product_query"],
         "product_id": data.get("product_id"),
         "block_km": data["block_km"],
-        "radius_km": data["radius_km"],
+        "radius_km": radius_km,
         "mode": data["mode"],
         "created_at": now,
         "total_blocks": len(blocks),
@@ -381,7 +397,7 @@ async def create_and_start_scan(adapter, data: dict) -> str:
         product_id=data.get("product_id"),
         mode=ScanMode(data["mode"]),
         blocks=blocks,
-        radius_km=data["radius_km"],
+        radius_km=radius_km,
         fast_rescan=data.get("fast_rescan", True),
     )
     _active_scans[scan_id] = orch

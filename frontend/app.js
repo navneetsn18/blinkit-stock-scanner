@@ -24,6 +24,22 @@ let isPaused = false;
 let resolvedProductName = null;
 let currentProductQuery = null;
 
+// Custom Marked Search Area State
+let customBounds = null;           // { north, south, east, west }
+let customBoundsLayer = null;      // L.rectangle
+let isDrawingArea = false;
+let drawStartLatLng = null;
+let drawPreviewLayer = null;
+let previewChunkLayers = [];
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371.0;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat/2)**2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
 function setResolvedProductName(name) {
   if (!name || name === resolvedProductName) return;
   resolvedProductName = name;
@@ -65,7 +81,7 @@ function blockColor(status) {
 
 // ── Map click sets home ───────────────────────────────────
 map.on('click', (e) => {
-  if (isRunning) return;
+  if (isRunning || isDrawingArea) return;
   setHome(e.latlng.lat, e.latlng.lng);
 });
 
@@ -91,6 +107,7 @@ function setHome(lat, lon) {
 
 function updateRadiusCircle() {
   if (!homeLat) return;
+  if (customBounds) return; // Custom marked area takes precedence
   const radius = parseFloat(document.getElementById('radius').value);
   if (radiusCircle) radiusCircle.remove();
   radiusCircle = L.circle([homeLat, homeLon], {
@@ -104,6 +121,207 @@ function updateRadiusCircle() {
 }
 
 document.getElementById('radius').addEventListener('change', updateRadiusCircle);
+
+// ── Custom Marked Search Area (Bounding Box & Chunks) ─────
+const btnDrawArea = document.getElementById('btn-draw-area');
+const btnClearArea = document.getElementById('btn-clear-area');
+const btnCancelDraw = document.getElementById('btn-cancel-draw');
+const btnRemoveArea = document.getElementById('btn-remove-area');
+const drawBanner = document.getElementById('draw-instruction-banner');
+const customAreaCard = document.getElementById('custom-area-card');
+const customAreaDetails = document.getElementById('custom-area-details');
+const radiusGroup = document.getElementById('radius-group');
+const blockSizeSelect = document.getElementById('block-size');
+
+btnDrawArea.addEventListener('click', () => {
+  if (isDrawingArea) {
+    cancelAreaDrawing();
+  } else {
+    startAreaDrawing();
+  }
+});
+
+if (btnClearArea) btnClearArea.addEventListener('click', clearCustomArea);
+if (btnCancelDraw) btnCancelDraw.addEventListener('click', cancelAreaDrawing);
+if (btnRemoveArea) btnRemoveArea.addEventListener('click', clearCustomArea);
+if (blockSizeSelect) {
+  blockSizeSelect.addEventListener('change', () => {
+    if (customBounds) {
+      updateCustomAreaStatsAndPreview(customBounds);
+    }
+  });
+}
+
+function startAreaDrawing() {
+  if (isRunning) return alert('Cannot mark a new area while a scan is running.');
+  isDrawingArea = true;
+  drawStartLatLng = null;
+  btnDrawArea.classList.add('active');
+  btnDrawArea.textContent = '✕ Cancel Drawing';
+  drawBanner.classList.remove('hidden');
+  document.getElementById('map').classList.add('map-crosshair');
+  map.dragging.disable();
+  setStatus('🖱️ Click and drag across the map to mark your search area.');
+}
+
+function cancelAreaDrawing() {
+  isDrawingArea = false;
+  drawStartLatLng = null;
+  btnDrawArea.classList.remove('active');
+  btnDrawArea.textContent = '📐 Mark Search Area';
+  drawBanner.classList.add('hidden');
+  document.getElementById('map').classList.remove('map-crosshair');
+  map.dragging.enable();
+  if (drawPreviewLayer) {
+    map.removeLayer(drawPreviewLayer);
+    drawPreviewLayer = null;
+  }
+  if (!customBounds) {
+    setStatus('');
+  }
+}
+
+map.on('mousedown', (e) => {
+  if (!isDrawingArea || isRunning) return;
+  drawStartLatLng = e.latlng;
+  if (drawPreviewLayer) map.removeLayer(drawPreviewLayer);
+  drawPreviewLayer = L.rectangle([e.latlng, e.latlng], {
+    color: '#ffd000',
+    weight: 2,
+    dashArray: '5,5',
+    fillColor: '#ffd000',
+    fillOpacity: 0.15,
+  }).addTo(map);
+});
+
+map.on('mousemove', (e) => {
+  if (!isDrawingArea || !drawStartLatLng || !drawPreviewLayer) return;
+  drawPreviewLayer.setBounds([drawStartLatLng, e.latlng]);
+});
+
+map.on('mouseup', (e) => {
+  if (!isDrawingArea || !drawStartLatLng) return;
+  const endLatLng = e.latlng;
+  const dist = haversineKm(drawStartLatLng.lat, drawStartLatLng.lng, endLatLng.lat, endLatLng.lng);
+  if (dist < 0.1) {
+    // Too small or accidental click, keep drawing mode active
+    if (drawPreviewLayer) {
+      map.removeLayer(drawPreviewLayer);
+      drawPreviewLayer = null;
+    }
+    drawStartLatLng = null;
+    return;
+  }
+
+  const bounds = L.latLngBounds(drawStartLatLng, endLatLng);
+  if (drawPreviewLayer) {
+    map.removeLayer(drawPreviewLayer);
+    drawPreviewLayer = null;
+  }
+  finishAreaDrawing(bounds);
+});
+
+function finishAreaDrawing(bounds) {
+  const north = bounds.getNorth();
+  const south = bounds.getSouth();
+  const east = bounds.getEast();
+  const west = bounds.getWest();
+
+  customBounds = { north, south, east, west };
+
+  // Set home to center of marked area if not yet set
+  if (!homeLat) {
+    const center = bounds.getCenter();
+    setHome(center.lat, center.lng);
+  }
+
+  // Remove radius circle when custom bounds is active
+  if (radiusCircle) {
+    radiusCircle.remove();
+    radiusCircle = null;
+  }
+
+  // Draw permanent marked rectangle
+  if (customBoundsLayer) map.removeLayer(customBoundsLayer);
+  customBoundsLayer = L.rectangle(bounds, {
+    color: '#ffd000',
+    weight: 2.5,
+    dashArray: '8,5',
+    fillColor: '#ffd000',
+    fillOpacity: 0.08,
+  }).addTo(map);
+
+  updateCustomAreaStatsAndPreview(customBounds);
+
+  cancelAreaDrawing();
+  btnDrawArea.textContent = '📐 Redraw Area';
+  btnClearArea.classList.remove('hidden');
+  customAreaCard.classList.remove('hidden');
+  if (radiusGroup) radiusGroup.style.opacity = '0.4';
+
+  document.getElementById('btn-start').textContent = '▶ Start Scan in Marked Area';
+}
+
+function updateCustomAreaStatsAndPreview(b) {
+  const wKm = haversineKm(b.south, b.west, b.south, b.east);
+  const hKm = haversineKm(b.south, b.west, b.north, b.west);
+  const blockSize = parseFloat(document.getElementById('block-size').value) || 1.5;
+
+  const stepsLat = Math.max(1, Math.ceil(hKm / blockSize));
+  const stepsLon = Math.max(1, Math.ceil(wKm / blockSize));
+  const totalChunks = stepsLat * stepsLon;
+
+  customAreaDetails.innerHTML = `📐 <b>${wKm.toFixed(1)} km × ${hKm.toFixed(1)} km</b> (${(wKm * hKm).toFixed(1)} km²)<br>Divided into <b>${totalChunks} small chunks</b> (${blockSize} km each).`;
+  setStatus(`🔲 Search area marked (${wKm.toFixed(1)} × ${hKm.toFixed(1)} km, ${totalChunks} chunks). Ready to scan!`, 'green');
+
+  renderPreviewChunks(b, stepsLat, stepsLon);
+}
+
+function renderPreviewChunks(b, stepsLat, stepsLon) {
+  previewChunkLayers.forEach(l => map.removeLayer(l));
+  previewChunkLayers = [];
+
+  const latSpan = b.north - b.south;
+  const lonSpan = b.east - b.west;
+  const stepLat = latSpan / stepsLat;
+  const stepLon = lonSpan / stepsLon;
+
+  for (let i = 0; i < stepsLat; i++) {
+    const s = b.south + i * stepLat;
+    const n = s + stepLat;
+    for (let j = 0; j < stepsLon; j++) {
+      const w = b.west + j * stepLon;
+      const e = w + stepLon;
+      const chunkRect = L.rectangle([[s, w], [n, e]], {
+        color: '#60a5fa',
+        weight: 1,
+        dashArray: '3,3',
+        fillOpacity: 0.04,
+        fillColor: '#3b82f6',
+      }).addTo(map);
+      previewChunkLayers.push(chunkRect);
+    }
+  }
+}
+
+function clearCustomArea() {
+  customBounds = null;
+  if (customBoundsLayer) {
+    map.removeLayer(customBoundsLayer);
+    customBoundsLayer = null;
+  }
+  previewChunkLayers.forEach(l => map.removeLayer(l));
+  previewChunkLayers = [];
+
+  btnClearArea.classList.add('hidden');
+  customAreaCard.classList.add('hidden');
+  btnDrawArea.textContent = '📐 Mark Search Area';
+  document.getElementById('btn-start').textContent = '▶ Start Scan';
+  if (radiusGroup) radiusGroup.style.opacity = '1';
+
+  updateRadiusCircle();
+  setStatus('Marked area cleared. Restored circular radius search.');
+}
 
 // ── Geolocation ───────────────────────────────────────────
 document.getElementById('btn-my-location').addEventListener('click', () => {
@@ -169,6 +387,7 @@ async function startScan() {
     radius_km: parseFloat(document.getElementById('radius').value),
     mode: document.querySelector('input[name="mode"]:checked').value,
     fast_rescan: document.getElementById('fast-rescan-check') ? document.getElementById('fast-rescan-check').checked : true,
+    bounds: customBounds,
   };
 
   // Clear previous state
@@ -535,6 +754,8 @@ function switchTab(name) {
 function clearScanUI() {
   Object.values(blockLayers).forEach(l => map.removeLayer(l));
   Object.values(storeMarkers).forEach(l => map.removeLayer(l));
+  previewChunkLayers.forEach(l => map.removeLayer(l));
+  previewChunkLayers = [];
   blockLayers = {}; storeMarkers = {};
   results = []; doneBlocks = 0; inStockCount = 0; errorCount = 0;
   resolvedProductName = null;

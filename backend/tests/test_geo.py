@@ -2,7 +2,7 @@
 import sys, os
 import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-from geo import haversine, generate_grid
+from geo import haversine, generate_grid, generate_bounds_grid
 
 
 class TestGeo(unittest.TestCase):
@@ -39,6 +39,25 @@ class TestGeo(unittest.TestCase):
         g15 = generate_grid(28.56, 77.21, 1.5, 5.0)
         g10 = generate_grid(28.56, 77.21, 1.0, 5.0)
         self.assertGreater(len(g10), len(g15))
+
+    def test_bounds_grid_generation(self):
+        # 3km x 3km area around Delhi
+        # ~0.027 deg lat, ~0.03 deg lon
+        bounds_grid = generate_bounds_grid(
+            north=28.65, south=28.62,
+            east=77.06, west=77.03,
+            block_km=1.0,
+            origin_lat=28.635, origin_lon=77.045
+        )
+        self.assertGreater(len(bounds_grid), 0)
+        self.assertLessEqual(len(bounds_grid), 25)
+        # All points should be within bounds
+        for b in bounds_grid:
+            self.assertTrue(28.619 <= b["center_lat"] <= 28.651)
+            self.assertTrue(77.029 <= b["center_lon"] <= 77.061)
+        # Indices unique
+        indices = [b["idx"] for b in bounds_grid]
+        self.assertEqual(len(indices), len(set(indices)))
 
 
 if __name__ == '__main__':
