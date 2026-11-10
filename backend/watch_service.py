@@ -22,6 +22,7 @@ class WatchService:
     def __init__(self):
         self._running = False
         self._task: Optional[asyncio.Task] = None
+        self._adapter = None
         self._config: Dict = {}
         self._last_run: Optional[str] = None
         self._last_results: list = []
@@ -52,16 +53,19 @@ class WatchService:
         home_lon: float,
         radius_km: float = 5.0,
         interval_minutes: int = 20,
+        user_config: Optional[dict] = None,
     ):
         if self._running:
             await self.stop()
 
+        self._adapter = adapter
         self._config = {
             "product_query": product_query,
             "home_lat": home_lat,
             "home_lon": home_lon,
             "radius_km": radius_km,
             "interval_minutes": interval_minutes,
+            "user_config": user_config or {},
         }
         self._running = True
         self._found_stores.clear()
@@ -77,6 +81,12 @@ class WatchService:
             except asyncio.CancelledError:
                 pass
         self._task = None
+        if self._adapter and hasattr(self._adapter, "close"):
+            try:
+                await self._adapter.close()
+            except Exception:
+                pass
+        self._adapter = None
         logger.info("Watch mode stopped")
 
     async def _loop(self, adapter):
@@ -137,6 +147,7 @@ class WatchService:
                 if store["store_id"] not in self._found_stores:
                     self._found_stores.add(store["store_id"])
                     logger.info("Watch mode: NEW STOCK FOUND at %s! Sending alert.", store["name"])
+                    user_cfg = self._config.get("user_config") or {}
                     await send_telegram_alert(
                         product_name=res.product_name or product_query,
                         store_name=store["name"] or store["store_id"],
@@ -144,6 +155,8 @@ class WatchService:
                         lat=store["best_lat"],
                         lon=store["best_lon"],
                         price=res.price,
+                        bot_token=user_cfg.get("telegram_bot_token"),
+                        chat_id=user_cfg.get("telegram_chat_id"),
                     )
 
         self._last_results = results

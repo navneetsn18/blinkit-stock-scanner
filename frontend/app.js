@@ -510,29 +510,47 @@ function parseCoordinatesOrUrl(input) {
 
 // ── Place Search & Autocomplete ───────────────────────────
 const placeInput = document.getElementById('place-search');
+const searchPopover = document.getElementById('search-popover');
 const placeSuggestions = document.getElementById('place-suggestions');
 const btnClearSearch = document.getElementById('btn-clear-search');
 let activeSuggestionIdx = -1;
 let currentSuggestions = [];
 let searchDebounceTimer = null;
 
+// Keep CSS --topbar-height synced with actual rendered topbar height
+const topbarEl = document.getElementById('topbar');
+if (topbarEl && typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(() => {
+    document.documentElement.style.setProperty('--topbar-height', `${topbarEl.offsetHeight}px`);
+    map.invalidateSize();
+  }).observe(topbarEl);
+}
+
 if (btnClearSearch) {
   btnClearSearch.addEventListener('click', () => {
     placeInput.value = '';
     btnClearSearch.classList.add('hidden');
-    closeSuggestions();
+    placeSuggestions.innerHTML = '';
+    currentSuggestions = [];
+    if (searchPopover) searchPopover.classList.remove('hidden');
     placeInput.focus();
   });
 }
 
 if (placeInput) {
+  placeInput.addEventListener('focus', () => {
+    if (searchPopover) searchPopover.classList.remove('hidden');
+  });
+
   placeInput.addEventListener('input', () => {
     const val = placeInput.value.trim();
+    if (searchPopover) searchPopover.classList.remove('hidden');
     if (val.length > 0) {
       if (btnClearSearch) btnClearSearch.classList.remove('hidden');
     } else {
       if (btnClearSearch) btnClearSearch.classList.add('hidden');
-      closeSuggestions();
+      placeSuggestions.innerHTML = '';
+      currentSuggestions = [];
       return;
     }
 
@@ -609,7 +627,7 @@ async function fetchPlaceSuggestions(query, selectFirst = false) {
 
 function renderSuggestions(items) {
   if (!items || items.length === 0) {
-    closeSuggestions();
+    placeSuggestions.innerHTML = '';
     return;
   }
 
@@ -648,7 +666,7 @@ function renderSuggestions(items) {
     placeSuggestions.appendChild(div);
   });
 
-  placeSuggestions.classList.remove('hidden');
+  if (searchPopover) searchPopover.classList.remove('hidden');
 }
 
 function highlightSuggestion(items) {
@@ -673,8 +691,10 @@ function selectSuggestion(item) {
 }
 
 function closeSuggestions() {
+  if (searchPopover) {
+    searchPopover.classList.add('hidden');
+  }
   if (placeSuggestions) {
-    placeSuggestions.classList.add('hidden');
     placeSuggestions.innerHTML = '';
   }
   activeSuggestionIdx = -1;

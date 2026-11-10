@@ -16,20 +16,22 @@
         <button id="btn-clear-search" class="btn-icon-clear hidden" title="Clear search">✕</button>
         <button id="btn-my-location" title="Use my current GPS location">📍</button>
       </div>
-      <!-- Autocomplete Dropdown -->
-      <div id="place-suggestions" class="suggestions-dropdown hidden"></div>
-      <!-- Quick Hub Chips -->
-      <div id="quick-hubs">
-        <span class="hub-pill" data-lat="28.6315" data-lon="77.2167" data-name="Connaught Place">Connaught Place</span>
-        <span class="hub-pill" data-lat="28.5676" data-lon="77.2432" data-name="Lajpat Nagar">Lajpat Nagar</span>
-        <span class="hub-pill" data-lat="28.6289" data-lon="77.0784" data-name="Janakpuri">Janakpuri</span>
-        <span class="hub-pill" data-lat="28.4986" data-lon="77.0878" data-name="CyberHub">Gurgaon CyberHub</span>
-        <span class="hub-pill" data-lat="28.6280" data-lon="77.3649" data-name="Noida Sec 62">Noida Sec 62</span>
+      <!-- Floating Autocomplete & Quick Hubs Popover -->
+      <div id="search-popover" class="suggestions-dropdown hidden">
+        <div id="quick-hubs">
+          <span class="quick-hubs-label">Quick Jump:</span>
+          <span class="hub-pill" data-lat="28.6315" data-lon="77.2167" data-name="Connaught Place">Connaught Place</span>
+          <span class="hub-pill" data-lat="28.5676" data-lon="77.2432" data-name="Lajpat Nagar">Lajpat Nagar</span>
+          <span class="hub-pill" data-lat="28.6289" data-lon="77.0784" data-name="Janakpuri">Janakpuri</span>
+          <span class="hub-pill" data-lat="28.4986" data-lon="77.0878" data-name="CyberHub">Gurgaon CyberHub</span>
+          <span class="hub-pill" data-lat="28.6280" data-lon="77.3649" data-name="Noida Sec 62">Noida Sec 62</span>
+        </div>
+        <div id="place-suggestions"></div>
       </div>
     </div>
     <div id="topbar-right">
-      <button id="btn-guide" class="btn-topbar" title="Step-by-step setup guide">📖 Guide</button>
-      <button id="btn-settings" class="btn-topbar" title="Settings & .env in browser">⚙️ Settings</button>
+      <button id="btn-guide" class="btn-topbar" title="Step-by-step setup guide">📖 <span class="hide-sm">Guide</span></button>
+      <button id="btn-settings" class="btn-topbar" title="Settings & .env in browser">⚙️ <span class="hide-sm">Settings</span></button>
       <span id="adapter-badge">MOCK</span>
       <button id="btn-history" class="btn-topbar" title="Scan history">🕐</button>
     </div>

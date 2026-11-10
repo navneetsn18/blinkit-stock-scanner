@@ -262,6 +262,7 @@ async def start_watch(body: WatchConfig):
         home_lon=body.home_lon,
         radius_km=settings.default_radius_km,
         interval_minutes=body.interval_minutes or settings.watch_mode_interval_minutes,
+        user_config=body.user_config.model_dump() if body.user_config else None,
     )
     return {"status": "started", "config": watch_service.get_status()}
 
