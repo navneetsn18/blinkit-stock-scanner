@@ -231,7 +231,7 @@ class ScanOrchestrator:
                     rate_limiter.record_success()
 
                 store_event = None
-                if result.store_id:
+                if result.store_id and result.store_id != "blinkit_store" and not str(result.store_id).startswith("dummy"):
                     store = await self._store_registry.record(
                         store_id=result.store_id,
                         store_name=result.store_name,

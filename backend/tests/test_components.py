@@ -105,7 +105,7 @@ class TestBlinkitComponents(unittest.TestCase):
                         }
                     }
                 },
-                "snippets": [{"data": {"merchant_id": 42108, "state": "in_stock"}}]
+                "snippets": [{"data": {"merchant_id": 42108, "merchant_type": "express", "state": "in_stock"}}]
             }
         }
         res = adapter._parse_product_response(fake_response, "air purifier", "566368")
@@ -113,6 +113,42 @@ class TestBlinkitComponents(unittest.TestCase):
         self.assertEqual(res.store_id, "42108")
         self.assertEqual(res.price, 9499.0)
         self.assertEqual(res.product_name, "Philips AC0920 Air Purifier")
+
+    def test_blinkit_adapter_dummy_merchant_rejected(self):
+        """Dummy merchants must be rejected as OUT_OF_STOCK even if marked 'available'."""
+        adapter = BlinkitAdapter()
+        fake_response = {
+            "response": {
+                "tracking": {
+                    "le_meta": {
+                        "custom_data": {
+                            "seo": {
+                                "product_name": "Philips AC0920 Air Purifier",
+                                "price": 9499,
+                                "inventory": 18
+                            }
+                        }
+                    }
+                },
+                "snippets": [
+                    {
+                        "widget_type": "product_atc_strip",
+                        "data": {
+                            "merchant_id": 46897,
+                            "merchant_type": "dummy",
+                            "is_sold_out": False,
+                            "product_state": "available",
+                            "inventory": 18
+                        }
+                    }
+                ]
+            }
+        }
+        res = adapter._parse_product_response(fake_response, "air purifier", "566368")
+        self.assertEqual(res.status, BlockStatus.OUT_OF_STOCK)
+        self.assertEqual(res.product_name, "Philips AC0920 Air Purifier")
+        # Ensure dummy store ID is not treated as a valid store
+        self.assertNotEqual(res.store_id, "46897")
 
     def test_blinkit_adapter_parser_out_of_stock(self):
         adapter = BlinkitAdapter()

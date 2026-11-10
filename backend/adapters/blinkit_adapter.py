@@ -89,8 +89,11 @@ class BlinkitAdapter(BaseAdapter):
                 url = f"{self.base_url}/v1/layout/product/{target_product_id}"
                 data, status_code = await self._send_post(url, headers)
             else:
-                url = f"{self.base_url}/v1/search?q={product_query}"
-                data, status_code = await self._send_get(url, headers)
+                url = f"{self.base_url}/v1/layout/search?q={product_query}"
+                data, status_code = await self._send_post(url, headers)
+                if status_code != 200 or not data:
+                    fallback_url = f"{self.base_url}/v1/search?q={product_query}"
+                    data, status_code = await self._send_get(fallback_url, headers)
 
             if status_code in (403, 429):
                 return CheckResult(
@@ -158,17 +161,25 @@ class BlinkitAdapter(BaseAdapter):
         if not response_obj:
             return CheckResult(status=BlockStatus.NOT_SERVICEABLE)
 
-        # 1. Extract merchant / store ID
-        merchant_id = None
         snippets = response_obj.get("snippets", [])
+
+        # 1. Extract merchant ID & merchant type
+        merchant_id = None
+        merchant_type = None
+
         for s in snippets:
             s_data = s.get("data", {})
+            if s_data.get("merchant_type"):
+                merchant_type = str(s_data["merchant_type"]).lower()
             if s_data.get("merchant_id"):
                 merchant_id = str(s_data["merchant_id"])
-                break
             common = s.get("tracking", {}).get("common_attributes", {})
-            if common.get("merchant_id"):
+            if common.get("merchant_id") and not merchant_id:
                 merchant_id = str(common["merchant_id"])
+            imp = s.get("tracking", {}).get("impression_map", {})
+            if imp.get("merchant_type") and not merchant_type:
+                merchant_type = str(imp["merchant_type"]).lower()
+            if merchant_id and merchant_type:
                 break
 
         # 2. Extract Product Name (from snippet title first, then SEO)
@@ -196,10 +207,35 @@ class BlinkitAdapter(BaseAdapter):
                     atc_data = d
                     break
 
+        # Also support product_card snippets from layout search responses
+        card_data = None
+        if not atc_data:
+            for s in snippets:
+                if "product_card" in str(s.get("widget_type", "")).lower():
+                    card_data = s.get("data", {})
+                    break
+
         is_in_stock = False
         price = seo.get("price")
 
         if atc_data:
+            atc_merchant_type = str(atc_data.get("merchant_type", "")).lower()
+            if not atc_merchant_type:
+                try:
+                    atc_merchant_type = str(
+                        atc_data.get("stepper_data_v2", {})
+                        .get("increment_actions", {})
+                        .get("default", [{}])[0]
+                        .get("add_to_cart", {})
+                        .get("cart_item", {})
+                        .get("merchant_type", "")
+                    ).lower()
+                except Exception:
+                    pass
+
+            if atc_merchant_type:
+                merchant_type = atc_merchant_type
+
             is_sold_out = atc_data.get("is_sold_out")
             product_state = str(atc_data.get("product_state", "")).lower()
             inv = atc_data.get("inventory")
@@ -215,27 +251,54 @@ class BlinkitAdapter(BaseAdapter):
                     except ValueError:
                         pass
 
-            # Availability: Blinkit shows Add to Cart button only when is_sold_out is False and product_state == 'available'
-            if is_sold_out is True:
+            # Availability: Blinkit shows Add to Cart button ONLY when:
+            # 1. merchant_type is NOT 'dummy' (dummy merchants show catalog price but NO Add to Cart button)
+            # 2. is_sold_out is NOT True
+            # 3. product_state == 'available'
+            # 4. inventory > 0 if specified
+            if merchant_type == "dummy":
                 is_in_stock = False
-            elif product_state in ("back_soon", "sold_out", "out_of_stock"):
+            elif is_sold_out is True:
                 is_in_stock = False
-            elif product_state == "available" or is_sold_out is False:
-                is_in_stock = True
+            elif product_state in ("back_soon", "sold_out", "out_of_stock", "not_serviceable"):
+                is_in_stock = False
+            elif product_state == "available" and is_sold_out is False:
+                # Real express merchant required for quick delivery orderability
+                if merchant_type == "express" or (merchant_type and merchant_type != "dummy"):
+                    is_in_stock = True
+                else:
+                    is_in_stock = False
             elif inv is not None:
-                is_in_stock = (inv > 0)
+                is_in_stock = (inv > 0 and merchant_type != "dummy")
+
+        elif card_data:
+            # Handle search listing card
+            card_merchant_type = str(card_data.get("merchant_type", "")).lower()
+            card_is_sold_out = card_data.get("is_sold_out", False)
+            card_state = str(card_data.get("product_state", "")).lower()
+            card_inv = card_data.get("inventory")
+            card_name = card_data.get("name", {}).get("text") or card_data.get("title", {}).get("text")
+            if card_name and not product_name:
+                product_name = card_name
+
+            if card_merchant_type == "dummy" or card_is_sold_out or card_state in ("back_soon", "sold_out", "out_of_stock"):
+                is_in_stock = False
+            elif card_state == "available" or (card_is_sold_out is False and card_inv and card_inv > 0):
+                is_in_stock = (card_merchant_type != "dummy")
         else:
             # Fallback to SEO metadata inventory if ATC strip not returned
             seo_inv = seo.get("inventory")
-            if seo_inv is not None:
+            if seo_inv is not None and merchant_type != "dummy":
                 is_in_stock = (seo_inv > 0)
 
-        store_name = f"Blinkit Store #{merchant_id}" if merchant_id else "Blinkit Dark Store"
+        # Do not use dummy merchant as a valid store ID (to avoid polluting store cache)
+        valid_store_id = merchant_id if (merchant_id and merchant_type != "dummy") else None
+        store_name = f"Blinkit Store #{merchant_id}" if valid_store_id else "Blinkit Dark Store"
 
         if is_in_stock:
             return CheckResult(
                 status=BlockStatus.IN_STOCK,
-                store_id=merchant_id or "blinkit_store",
+                store_id=valid_store_id or "blinkit_store",
                 store_name=store_name,
                 product_name=product_name,
                 product_id=str(product_id) if product_id else None,
@@ -245,7 +308,7 @@ class BlinkitAdapter(BaseAdapter):
         else:
             return CheckResult(
                 status=BlockStatus.OUT_OF_STOCK,
-                store_id=merchant_id or "blinkit_store",
+                store_id=valid_store_id or "blinkit_store",
                 store_name=store_name,
                 product_name=product_name,
                 product_id=str(product_id) if product_id else None,
