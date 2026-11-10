@@ -18,10 +18,11 @@ logger = logging.getLogger(__name__)
 
 # Try importing curl_cffi for Cloudflare TLS fingerprint bypass
 try:
-    from curl_cffi import requests as cffi_requests
+    from curl_cffi import requests as cffi_requests, CurlOpt
     HAS_CURL_CFFI = True
 except ImportError:
     HAS_CURL_CFFI = False
+    CurlOpt = None
     import httpx
 
 
@@ -54,7 +55,9 @@ class BlinkitAdapter(BaseAdapter):
         logger.info("BlinkitAdapter initialized (curl_cffi=%s, auto_session=True)", HAS_CURL_CFFI)
 
     def _init_cffi_session(self):
-        self._session = cffi_requests.Session(impersonate="chrome")
+        # Force IPv4 resolution (IPRESOLVE = 1) to avoid stalled IPv6 Happy Eyeballs timeouts
+        curl_opts = {CurlOpt.IPRESOLVE: 1} if CurlOpt is not None else None
+        self._session = cffi_requests.Session(impersonate="chrome", curl_options=curl_opts)
         # Seed optional user-provided cookies into the session jar (if any), while
         # keeping the jar active so Blinkit's __cf_bm / _cfuvid cookies auto-update.
         if self.session_cookie:
@@ -177,7 +180,7 @@ class BlinkitAdapter(BaseAdapter):
     async def _send_post(self, url: str, headers: dict) -> tuple:
         if HAS_CURL_CFFI:
             def _req():
-                resp = self._session.post(url, headers=headers, data=b"", timeout=12)
+                resp = self._session.post(url, headers=headers, data=b"", timeout=15)
                 try:
                     return resp.json(), resp.status_code
                 except Exception:
@@ -193,7 +196,7 @@ class BlinkitAdapter(BaseAdapter):
     async def _send_get(self, url: str, headers: dict) -> tuple:
         if HAS_CURL_CFFI:
             def _req():
-                resp = self._session.get(url, headers=headers, timeout=12)
+                resp = self._session.get(url, headers=headers, timeout=15)
                 try:
                     return resp.json(), resp.status_code
                 except Exception:
