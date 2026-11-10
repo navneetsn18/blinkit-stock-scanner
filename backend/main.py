@@ -14,18 +14,23 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from config import settings
 from database import init_db, get_scan, get_scan_blocks, get_all_stores, get_scan_history
-from models import ScanCreate, WatchConfig, ScanResponse
+from models import ScanCreate, WatchConfig, ScanResponse, UserConfig
 from orchestrator import create_and_start_scan, get_orchestrator
 from rate_limiter import rate_limiter
 from geo import haversine
 from notifications import test_telegram_connection
 from watch_service import watch_service
+from pydantic import BaseModel
 
 logging.basicConfig(
     level=logging.DEBUG if settings.debug else logging.INFO,
     format="%(asctime)s %(name)s %(levelname)s %(message)s"
 )
 logger = logging.getLogger(__name__)
+
+class TelegramTestRequest(BaseModel):
+    bot_token: Optional[str] = None
+    chat_id: Optional[str] = None
 
 # Check if mock adapter is requested via env or config
 def is_mock_enabled() -> bool:
@@ -35,13 +40,28 @@ def is_mock_enabled() -> bool:
     return settings.use_mock_adapter
 
 
-def get_adapter():
-    if is_mock_enabled():
+def build_adapter(user_config: Optional[UserConfig] = None):
+    use_mock = None
+    if user_config and user_config.use_mock_adapter is not None:
+        use_mock = user_config.use_mock_adapter
+    else:
+        use_mock = is_mock_enabled()
+
+    if use_mock:
         from adapters.mock_adapter import MockAdapter
         return MockAdapter()
     else:
         from adapters.blinkit_adapter import BlinkitAdapter
-        return BlinkitAdapter()
+        return BlinkitAdapter(
+            auth_token=user_config.auth_token if (user_config and user_config.auth_token) else None,
+            session_cookie=user_config.session_cookie if (user_config and user_config.session_cookie) else None,
+            device_id=user_config.device_id if (user_config and user_config.device_id) else None,
+            session_uuid=user_config.session_uuid if (user_config and user_config.session_uuid) else None,
+        )
+
+
+def get_adapter():
+    return build_adapter()
 
 
 @asynccontextmanager
@@ -107,9 +127,29 @@ async def health():
     }
 
 
+@app.get("/api/config/defaults")
+async def get_config_defaults():
+    return {
+        "auth_token": settings.blinkit_auth_token,
+        "session_cookie": settings.blinkit_session_cookie,
+        "device_id": settings.blinkit_device_id,
+        "session_uuid": settings.blinkit_session_uuid,
+        "use_mock_adapter": is_mock_enabled(),
+        "telegram_bot_token": settings.telegram_bot_token,
+        "telegram_chat_id": settings.telegram_chat_id,
+        "default_lat": settings.default_lat,
+        "default_lon": settings.default_lon,
+        "default_block_km": settings.default_block_km,
+        "default_radius_km": settings.default_radius_km,
+        "min_delay_seconds": settings.min_delay_seconds,
+        "max_delay_seconds": settings.max_delay_seconds,
+        "max_requests_per_minute": settings.max_requests_per_minute,
+    }
+
+
 @app.post("/api/scans")
 async def create_scan_endpoint(body: ScanCreate):
-    adapter = get_adapter()
+    adapter = build_adapter(body.user_config)
     scan_id = await create_and_start_scan(adapter, {
         "home_lat": body.home_lat,
         "home_lon": body.home_lon,
@@ -120,6 +160,7 @@ async def create_scan_endpoint(body: ScanCreate):
         "mode": body.mode.value,
         "fast_rescan": body.fast_rescan,
         "bounds": body.bounds.model_dump() if body.bounds else None,
+        "user_config": body.user_config.model_dump() if body.user_config else None,
     })
     return {"scan_id": scan_id}
 
@@ -206,7 +247,7 @@ async def watch_status():
 async def start_watch(body: WatchConfig):
     if not body.home_lat or not body.home_lon or not body.product_query:
         raise HTTPException(400, "home_lat, home_lon, and product_query are required to watch")
-    adapter = get_adapter()
+    adapter = build_adapter(body.user_config)
     await watch_service.start(
         adapter=adapter,
         product_query=body.product_query,
@@ -225,8 +266,10 @@ async def stop_watch():
 
 
 @app.post("/api/telegram/test")
-async def telegram_test():
-    result = await test_telegram_connection()
+async def telegram_test(body: Optional[TelegramTestRequest] = None):
+    token = body.bot_token if body else None
+    chat_id = body.chat_id if body else None
+    result = await test_telegram_connection(bot_token=token, chat_id=chat_id)
     return result
 
 

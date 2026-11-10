@@ -67,6 +67,20 @@ class AreaBounds(BaseModel):
     east: float
     west: float
 
+class UserConfig(BaseModel):
+    auth_token: Optional[str] = None
+    session_cookie: Optional[str] = None
+    device_id: Optional[str] = None
+    session_uuid: Optional[str] = None
+    use_mock_adapter: Optional[bool] = None
+    telegram_bot_token: Optional[str] = None
+    telegram_chat_id: Optional[str] = None
+    default_lat: Optional[float] = None
+    default_lon: Optional[float] = None
+    min_delay_seconds: Optional[float] = None
+    max_delay_seconds: Optional[float] = None
+    max_requests_per_minute: Optional[int] = None
+
 class ScanCreate(BaseModel):
     home_lat: float
     home_lon: float
@@ -77,6 +91,7 @@ class ScanCreate(BaseModel):
     mode: ScanMode = ScanMode.FIRST_HIT
     fast_rescan: bool = True
     bounds: Optional[AreaBounds] = None
+    user_config: Optional[UserConfig] = None
 
 class ScanResponse(BaseModel):
     id: str
@@ -104,3 +119,4 @@ class WatchConfig(BaseModel):
     product_query: Optional[str] = None
     interval_minutes: int = 20
     active: bool = True
+    user_config: Optional[UserConfig] = None

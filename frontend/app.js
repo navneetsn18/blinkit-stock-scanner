@@ -85,9 +85,36 @@ map.on('click', (e) => {
   setHome(e.latlng.lat, e.latlng.lng);
 });
 
-function setHome(lat, lon) {
+let reverseGeocodeTimer = null;
+function reverseGeocode(lat, lon) {
+  clearTimeout(reverseGeocodeTimer);
+  reverseGeocodeTimer = setTimeout(async () => {
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`;
+      const res = await fetch(url, { headers: { 'User-Agent': 'BlinkitStockScanner/1.0' } });
+      const data = await res.json();
+      if (data && data.display_name) {
+        const parts = data.display_name.split(',').map(s => s.trim());
+        const shortAddr = parts.slice(0, 3).join(', ');
+        const addrEl = document.getElementById('home-address');
+        if (addrEl) addrEl.textContent = shortAddr;
+      }
+    } catch (e) {
+      console.debug('Reverse geocode failed:', e);
+    }
+  }, 400);
+}
+
+function setHome(lat, lon, knownName = null) {
   homeLat = lat; homeLon = lon;
   document.getElementById('home-coords').textContent = `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+  const addrEl = document.getElementById('home-address');
+  if (knownName) {
+    if (addrEl) addrEl.textContent = knownName;
+  } else {
+    if (addrEl) addrEl.textContent = 'Fetching address…';
+    reverseGeocode(lat, lon);
+  }
   if (homeMarker) homeMarker.remove();
   homeMarker = L.marker([lat, lon], {
     icon: L.divIcon({
@@ -103,12 +130,30 @@ function setHome(lat, lon) {
     setHome(pos.lat, pos.lng);
   });
   updateRadiusCircle();
+  updateEstimatedBlocks();
+}
+
+function getSelectedBlockKm() {
+  const slider = document.getElementById('block-slider');
+  return slider ? parseFloat(slider.value) : 1.0;
+}
+
+function getSelectedRadiusKm() {
+  const slider = document.getElementById('radius-slider');
+  return slider ? parseFloat(slider.value) : 5.0;
+}
+
+function formatDistance(km) {
+  if (km < 1.0) {
+    return `${Math.round(km * 1000)} m`;
+  }
+  return `${km.toFixed(1)} km`;
 }
 
 function updateRadiusCircle() {
   if (!homeLat) return;
   if (customBounds) return; // Custom marked area takes precedence
-  const radius = parseFloat(document.getElementById('radius').value);
+  const radius = getSelectedRadiusKm();
   if (radiusCircle) radiusCircle.remove();
   radiusCircle = L.circle([homeLat, homeLon], {
     radius: radius * 1000,
@@ -120,7 +165,100 @@ function updateRadiusCircle() {
   }).addTo(map);
 }
 
-document.getElementById('radius').addEventListener('change', updateRadiusCircle);
+function updateEstimatedBlocks() {
+  const r = getSelectedRadiusKm();
+  const b = getSelectedBlockKm();
+  const estLabel = document.getElementById('blocks-est-label');
+  if (!estLabel) return;
+  if (customBounds) {
+    const wKm = haversineKm(customBounds.south, customBounds.west, customBounds.south, customBounds.east);
+    const hKm = haversineKm(customBounds.south, customBounds.west, customBounds.north, customBounds.west);
+    const total = Math.max(1, Math.ceil(hKm / b)) * Math.max(1, Math.ceil(wKm / b));
+    estLabel.textContent = `~${total} chunks (~${Math.round(total * 1.5)}s)`;
+  } else {
+    const total = Math.max(1, Math.round((Math.PI * r * r) / (b * b)));
+    estLabel.textContent = `~${total} blocks (~${Math.round(total * 1.5)}s)`;
+  }
+}
+
+// ── Sliders Logic ─────────────────────────────────────────
+const blockSlider = document.getElementById('block-slider');
+const radiusSlider = document.getElementById('radius-slider');
+
+if (blockSlider) {
+  blockSlider.addEventListener('input', (e) => {
+    onBlockSliderUpdate(parseFloat(e.target.value));
+  });
+}
+
+if (radiusSlider) {
+  radiusSlider.addEventListener('input', (e) => {
+    onRadiusSliderUpdate(parseFloat(e.target.value));
+  });
+}
+
+function onBlockSliderUpdate(val) {
+  const label = document.getElementById('block-val-label');
+  const desc = document.getElementById('block-desc-label');
+  if (label) label.textContent = formatDistance(val);
+  if (desc) {
+    if (val <= 0.3) desc.textContent = '🔬 Ultra-deep';
+    else if (val <= 0.7) desc.textContent = '🎯 High precision';
+    else if (val <= 1.6) desc.textContent = '⚖️ Balanced';
+    else desc.textContent = '🚀 Broad sweep';
+  }
+
+  // Update preset button active state
+  document.querySelectorAll('[data-slider="block"]').forEach(btn => {
+    const bVal = parseFloat(btn.dataset.val);
+    btn.classList.toggle('active', Math.abs(bVal - val) < 0.05);
+  });
+
+  updateEstimatedBlocks();
+  if (customBounds) {
+    updateCustomAreaStatsAndPreview(customBounds);
+  }
+}
+
+function onRadiusSliderUpdate(val) {
+  const label = document.getElementById('radius-val-label');
+  if (label) label.textContent = `${val.toFixed(1)} km`;
+
+  // Update preset button active state
+  document.querySelectorAll('[data-slider="radius"]').forEach(btn => {
+    const rVal = parseFloat(btn.dataset.val);
+    btn.classList.toggle('active', Math.abs(rVal - val) < 0.2);
+  });
+
+  updateRadiusCircle();
+  updateEstimatedBlocks();
+}
+
+// Preset button click listeners
+document.querySelectorAll('.preset-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const val = parseFloat(btn.dataset.val);
+    if (btn.dataset.slider === 'block') {
+      if (blockSlider) blockSlider.value = val;
+      onBlockSliderUpdate(val);
+    } else if (btn.dataset.slider === 'radius') {
+      if (radiusSlider) radiusSlider.value = val;
+      onRadiusSliderUpdate(val);
+    }
+  });
+});
+
+// Toast notification helper
+function showToast(msg, duration = 3000) {
+  const toast = document.getElementById('toast');
+  if (!toast) return;
+  toast.textContent = msg;
+  toast.classList.remove('hidden');
+  clearTimeout(toast._timer);
+  toast._timer = setTimeout(() => {
+    toast.classList.add('hidden');
+  }, duration);
+}
 
 // ── Custom Marked Search Area (Bounding Box & Chunks) ─────
 const btnDrawArea = document.getElementById('btn-draw-area');
@@ -265,13 +403,13 @@ function finishAreaDrawing(bounds) {
 function updateCustomAreaStatsAndPreview(b) {
   const wKm = haversineKm(b.south, b.west, b.south, b.east);
   const hKm = haversineKm(b.south, b.west, b.north, b.west);
-  const blockSize = parseFloat(document.getElementById('block-size').value) || 1.5;
+  const blockSize = getSelectedBlockKm();
 
   const stepsLat = Math.max(1, Math.ceil(hKm / blockSize));
   const stepsLon = Math.max(1, Math.ceil(wKm / blockSize));
   const totalChunks = stepsLat * stepsLon;
 
-  customAreaDetails.innerHTML = `📐 <b>${wKm.toFixed(1)} km × ${hKm.toFixed(1)} km</b> (${(wKm * hKm).toFixed(1)} km²)<br>Divided into <b>${totalChunks} small chunks</b> (${blockSize} km each).`;
+  customAreaDetails.innerHTML = `📐 <b>${wKm.toFixed(1)} km × ${hKm.toFixed(1)} km</b> (${(wKm * hKm).toFixed(1)} km²)<br>Divided into <b>${totalChunks} small chunks</b> (${formatDistance(blockSize)} each).`;
   setStatus(`🔲 Search area marked (${wKm.toFixed(1)} × ${hKm.toFixed(1)} km, ${totalChunks} chunks). Ready to scan!`, 'green');
 
   renderPreviewChunks(b, stepsLat, stepsLon);
@@ -320,45 +458,251 @@ function clearCustomArea() {
   if (radiusGroup) radiusGroup.style.opacity = '1';
 
   updateRadiusCircle();
+  updateEstimatedBlocks();
   setStatus('Marked area cleared. Restored circular radius search.');
 }
 
-// ── Geolocation ───────────────────────────────────────────
+// ── Geolocation (GPS) ─────────────────────────────────────
 document.getElementById('btn-my-location').addEventListener('click', () => {
-  if (!navigator.geolocation) return alert('Geolocation not supported');
+  if (!navigator.geolocation) return alert('Geolocation is not supported by your browser.');
+  setStatus('📍 Locating your position via GPS…');
   navigator.geolocation.getCurrentPosition(
-    (pos) => { setHome(pos.coords.latitude, pos.coords.longitude); map.setView([pos.coords.latitude, pos.coords.longitude], 14); },
-    (err) => alert('Could not get location: ' + err.message)
+    (pos) => {
+      const { latitude, longitude, accuracy } = pos.coords;
+      setHome(latitude, longitude);
+      map.flyTo([latitude, longitude], 15, { duration: 1.2 });
+      setStatus(`📍 Centered at your location (accuracy: ~${Math.round(accuracy)}m).`, 'green');
+      showToast('📍 Located via GPS!');
+    },
+    (err) => {
+      setStatus(`⚠️ GPS location error: ${err.message}`, 'orange');
+      alert('Could not get GPS location: ' + err.message);
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
   );
 });
 
-// ── Place search (Nominatim) ──────────────────────────────
-let nominatimTimer = null;
-document.getElementById('place-search').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') searchPlace();
-});
-document.getElementById('place-search').addEventListener('input', () => {
-  clearTimeout(nominatimTimer);
-  nominatimTimer = setTimeout(searchPlace, 800);
-});
+// ── Coordinates and Google Maps Link Parser ──────────────
+function parseCoordinatesOrUrl(input) {
+  if (!input) return null;
+  const str = input.trim();
 
-async function searchPlace() {
-  const q = document.getElementById('place-search').value.trim();
-  if (q.length < 3) return;
-  try {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`;
-    const res = await fetch(url, { headers: { 'User-Agent': 'BlinkitStockScanner/1.0 (personal use)' } });
-    const data = await res.json();
-    if (data.length > 0) {
-      const { lat, lon, display_name } = data[0];
-      setHome(parseFloat(lat), parseFloat(lon));
-      map.setView([parseFloat(lat), parseFloat(lon)], 14);
-      document.getElementById('place-search').value = display_name.split(',')[0];
+  // Pattern: 28.6431, 77.0476 or 28.6431 77.0476
+  const coordMatch = str.match(/^(-?\d{1,2}(?:\.\d+)?)[,\s]+(-?\d{1,3}(?:\.\d+)?)$/);
+  if (coordMatch) {
+    const lat = parseFloat(coordMatch[1]);
+    const lon = parseFloat(coordMatch[2]);
+    if (lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
+      return { lat, lon, label: `Coords (${lat.toFixed(4)}, ${lon.toFixed(4)})` };
     }
-  } catch (e) {
-    console.warn('Nominatim search failed:', e);
+  }
+
+  // Google Maps URL pattern: @28.6431,77.0476 or query=28.6431,77.0476 or ?q=28.6431,77.0476
+  const gmapsMatch = str.match(/(?:@|query=|q=)(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/);
+  if (gmapsMatch) {
+    const lat = parseFloat(gmapsMatch[1]);
+    const lon = parseFloat(gmapsMatch[2]);
+    return { lat, lon, label: `Google Maps Pin (${lat.toFixed(4)}, ${lon.toFixed(4)})` };
+  }
+
+  return null;
+}
+
+// ── Place Search & Autocomplete ───────────────────────────
+const placeInput = document.getElementById('place-search');
+const placeSuggestions = document.getElementById('place-suggestions');
+const btnClearSearch = document.getElementById('btn-clear-search');
+let activeSuggestionIdx = -1;
+let currentSuggestions = [];
+let searchDebounceTimer = null;
+
+if (btnClearSearch) {
+  btnClearSearch.addEventListener('click', () => {
+    placeInput.value = '';
+    btnClearSearch.classList.add('hidden');
+    closeSuggestions();
+    placeInput.focus();
+  });
+}
+
+if (placeInput) {
+  placeInput.addEventListener('input', () => {
+    const val = placeInput.value.trim();
+    if (val.length > 0) {
+      if (btnClearSearch) btnClearSearch.classList.remove('hidden');
+    } else {
+      if (btnClearSearch) btnClearSearch.classList.add('hidden');
+      closeSuggestions();
+      return;
+    }
+
+    // Direct coordinate match?
+    const directCoord = parseCoordinatesOrUrl(val);
+    if (directCoord) {
+      setHome(directCoord.lat, directCoord.lon, directCoord.label);
+      map.flyTo([directCoord.lat, directCoord.lon], 14, { duration: 1.2 });
+      closeSuggestions();
+      showToast(`📍 Centered on ${directCoord.label}`);
+      return;
+    }
+
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(() => {
+      fetchPlaceSuggestions(val);
+    }, 320);
+  });
+
+  placeInput.addEventListener('keydown', (e) => {
+    const items = placeSuggestions.querySelectorAll('.suggestion-item');
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (items.length === 0) return;
+      activeSuggestionIdx = (activeSuggestionIdx + 1) % items.length;
+      highlightSuggestion(items);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (items.length === 0) return;
+      activeSuggestionIdx = (activeSuggestionIdx - 1 + items.length) % items.length;
+      highlightSuggestion(items);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (activeSuggestionIdx >= 0 && currentSuggestions[activeSuggestionIdx]) {
+        selectSuggestion(currentSuggestions[activeSuggestionIdx]);
+      } else if (currentSuggestions.length > 0) {
+        selectSuggestion(currentSuggestions[0]);
+      } else {
+        const q = placeInput.value.trim();
+        const coord = parseCoordinatesOrUrl(q);
+        if (coord) {
+          setHome(coord.lat, coord.lon, coord.label);
+          map.flyTo([coord.lat, coord.lon], 14, { duration: 1.2 });
+        } else if (q.length >= 2) {
+          fetchPlaceSuggestions(q, true);
+        }
+      }
+    } else if (e.key === 'Escape') {
+      closeSuggestions();
+    }
+  });
+}
+
+async function fetchPlaceSuggestions(query, selectFirst = false) {
+  if (query.length < 2) {
+    closeSuggestions();
+    return;
+  }
+
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=in&q=${encodeURIComponent(query)}`;
+    const res = await fetch(url, { headers: { 'User-Agent': 'BlinkitStockScanner/1.0' } });
+    const items = await res.json();
+    currentSuggestions = items || [];
+    if (selectFirst && currentSuggestions.length > 0) {
+      selectSuggestion(currentSuggestions[0]);
+    } else {
+      renderSuggestions(currentSuggestions);
+    }
+  } catch (err) {
+    console.debug('Search suggestions error:', err);
   }
 }
+
+function renderSuggestions(items) {
+  if (!items || items.length === 0) {
+    closeSuggestions();
+    return;
+  }
+
+  activeSuggestionIdx = -1;
+  placeSuggestions.innerHTML = '';
+  items.forEach((item, idx) => {
+    const div = document.createElement('div');
+    div.className = 'suggestion-item';
+    div.dataset.idx = idx;
+
+    const parts = (item.display_name || '').split(',').map(s => s.trim());
+    const mainTitle = parts[0] || 'Location';
+    const subTitle = parts.slice(1, 4).join(', ');
+
+    let distText = '';
+    const lat = parseFloat(item.lat);
+    const lon = parseFloat(item.lon);
+    if (homeLat && !isNaN(lat) && !isNaN(lon)) {
+      const d = haversineKm(homeLat, homeLon, lat, lon);
+      distText = `<span style="color:var(--accent);font-size:11px;margin-left:auto;white-space:nowrap">${d.toFixed(1)} km away</span>`;
+    }
+
+    div.innerHTML = `
+      <span class="suggestion-icon">📍</span>
+      <div class="suggestion-text">
+        <span class="suggestion-title">${mainTitle}</span>
+        <span class="suggestion-subtitle">${subTitle}</span>
+      </div>
+      ${distText}
+    `;
+
+    div.addEventListener('click', () => {
+      selectSuggestion(item);
+    });
+
+    placeSuggestions.appendChild(div);
+  });
+
+  placeSuggestions.classList.remove('hidden');
+}
+
+function highlightSuggestion(items) {
+  items.forEach((el, i) => {
+    el.classList.toggle('active', i === activeSuggestionIdx);
+    if (i === activeSuggestionIdx) el.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function selectSuggestion(item) {
+  const lat = parseFloat(item.lat);
+  const lon = parseFloat(item.lon);
+  const parts = (item.display_name || '').split(',').map(s => s.trim());
+  const mainTitle = parts.slice(0, 2).join(', ');
+
+  placeInput.value = mainTitle;
+  if (btnClearSearch) btnClearSearch.classList.remove('hidden');
+  setHome(lat, lon, mainTitle);
+  map.flyTo([lat, lon], 14, { duration: 1.2 });
+  closeSuggestions();
+  showToast(`📍 Set home to ${mainTitle}`);
+}
+
+function closeSuggestions() {
+  if (placeSuggestions) {
+    placeSuggestions.classList.add('hidden');
+    placeSuggestions.innerHTML = '';
+  }
+  activeSuggestionIdx = -1;
+  currentSuggestions = [];
+}
+
+// Quick hub chips click listener
+document.querySelectorAll('.hub-pill').forEach(pill => {
+  pill.addEventListener('click', () => {
+    const lat = parseFloat(pill.dataset.lat);
+    const lon = parseFloat(pill.dataset.lon);
+    const name = pill.dataset.name;
+    if (placeInput) placeInput.value = name;
+    if (btnClearSearch) btnClearSearch.classList.remove('hidden');
+    setHome(lat, lon, name);
+    map.flyTo([lat, lon], 14, { duration: 1.2 });
+    closeSuggestions();
+    showToast(`📍 Flew to ${name}`);
+  });
+});
+
+// Click outside closes suggestions
+document.addEventListener('click', (e) => {
+  const searchSection = document.getElementById('search-section');
+  if (searchSection && !searchSection.contains(e.target)) {
+    closeSuggestions();
+  }
+});
 
 // ── Tabs ──────────────────────────────────────────────────
 document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -378,16 +722,27 @@ async function startScan() {
   const product = document.getElementById('product-input').value.trim();
   if (!product) return alert('Enter a product name.');
 
+  const userConfig = getUserSettings();
+
   const body = {
     home_lat: homeLat,
     home_lon: homeLon,
     product_query: product,
     product_id: product.match(/^\d+$/) ? product : null,
-    block_km: parseFloat(document.getElementById('block-size').value),
-    radius_km: parseFloat(document.getElementById('radius').value),
+    block_km: getSelectedBlockKm(),
+    radius_km: getSelectedRadiusKm(),
     mode: document.querySelector('input[name="mode"]:checked').value,
     fast_rescan: document.getElementById('fast-rescan-check') ? document.getElementById('fast-rescan-check').checked : true,
     bounds: customBounds,
+    user_config: {
+      auth_token: userConfig.authToken || null,
+      session_cookie: userConfig.sessionCookie || null,
+      device_id: userConfig.deviceId || null,
+      session_uuid: userConfig.sessionUuid || null,
+      use_mock_adapter: userConfig.useMockAdapter,
+      telegram_bot_token: userConfig.telegramBotToken || null,
+      telegram_chat_id: userConfig.telegramChatId || null,
+    }
   };
 
   // Clear previous state
@@ -852,6 +1207,8 @@ document.getElementById('btn-watch').addEventListener('click', async () => {
   const product = document.getElementById('product-input').value.trim();
   if (!product) return alert('Enter a product name or ID to watch.');
 
+  const userConfig = getUserSettings();
+
   try {
     const res = await fetch(`${API_BASE}/api/watch/start`, {
       method: 'POST',
@@ -861,11 +1218,21 @@ document.getElementById('btn-watch').addEventListener('click', async () => {
         home_lon: homeLon,
         product_query: product,
         interval_minutes: 20,
+        user_config: {
+          auth_token: userConfig.authToken || null,
+          session_cookie: userConfig.sessionCookie || null,
+          device_id: userConfig.deviceId || null,
+          session_uuid: userConfig.sessionUuid || null,
+          use_mock_adapter: userConfig.useMockAdapter,
+          telegram_bot_token: userConfig.telegramBotToken || null,
+          telegram_chat_id: userConfig.telegramChatId || null,
+        }
       }),
     });
     const d = await res.json();
     updateWatchUI(true, product);
     setStatus(`👁️ Watch mode active for "${product}". Checking every 20m.`, 'green');
+    showToast(`👁️ Watch mode started for ${product}`);
   } catch (e) {
     alert('Failed to start watch mode: ' + e.message);
   }
@@ -876,6 +1243,7 @@ document.getElementById('btn-stop-watch').addEventListener('click', async () => 
     await fetch(`${API_BASE}/api/watch/stop`, { method: 'POST' });
     updateWatchUI(false);
     setStatus('Watch mode stopped.');
+    showToast('Watch mode stopped');
   } catch (e) {
     alert('Failed to stop watch: ' + e.message);
   }
@@ -893,73 +1261,320 @@ function updateWatchUI(active, product = '') {
 }
 
 document.getElementById('btn-test-telegram').addEventListener('click', async () => {
+  const userConfig = getUserSettings();
   setStatus('Testing Telegram bot connection…');
   try {
-    const res = await fetch(`${API_BASE}/api/telegram/test`, { method: 'POST' });
+    const res = await fetch(`${API_BASE}/api/telegram/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        bot_token: userConfig.telegramBotToken || null,
+        chat_id: userConfig.telegramChatId || null,
+      }),
+    });
     const d = await res.json();
     if (d.ok) {
       setStatus('✅ Telegram test message sent! Check your Telegram chat.', 'green');
+      showToast('✅ Telegram test sent!');
     } else {
-      setStatus(`⚠️ Telegram test failed: ${d.error || 'Check bot token & chat ID in .env'}`, 'orange');
+      setStatus(`⚠️ Telegram test failed: ${d.error || 'Check bot token & chat ID in Settings'}`, 'orange');
     }
   } catch (e) {
     setStatus(`Error testing Telegram: ${e.message}`, 'red');
   }
 });
 
-// ── Health check ──────────────────────────────────────────
+// ── User Settings & LocalStorage ──────────────────────────
+const USER_SETTINGS_KEY = 'blinkit_user_settings';
+
+function getUserSettings() {
+  try {
+    const raw = localStorage.getItem(USER_SETTINGS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveUserSettings(settings) {
+  try {
+    localStorage.setItem(USER_SETTINGS_KEY, JSON.stringify(settings));
+    updateAdapterBadge();
+    showToast('💾 Settings saved to browser storage!');
+  } catch (e) {
+    alert('Failed to save settings: ' + e.message);
+  }
+}
+
+function updateAdapterBadge() {
+  const badge = document.getElementById('adapter-badge');
+  if (!badge) return;
+  const cfg = getUserSettings();
+
+  if (cfg.useMockAdapter === true) {
+    badge.textContent = 'MOCK';
+    badge.style.background = '#ffd000';
+    badge.style.color = '#000';
+    badge.title = 'Mock Adapter: Simulated Delhi test stores';
+  } else if (cfg.sessionCookie && cfg.sessionCookie.trim().length > 10) {
+    badge.textContent = 'LIVE (Custom)';
+    badge.style.background = '#38bdf8';
+    badge.style.color = '#000';
+    badge.title = 'Live API: Using your personal browser cookies';
+  } else {
+    badge.textContent = 'LIVE';
+    badge.style.background = '#22c55e';
+    badge.style.color = '#fff';
+    badge.title = 'Live API: Using server environment';
+  }
+}
+
+function initSettingsModal() {
+  const modal = document.getElementById('settings-modal');
+  const btnSettings = document.getElementById('btn-settings');
+  const btnClose = document.getElementById('btn-close-settings');
+  const btnSave = document.getElementById('btn-save-settings');
+  const btnReset = document.getElementById('btn-reset-settings');
+  const btnTestTg = document.getElementById('btn-test-tg-settings');
+  const btnUseCoords = document.getElementById('btn-use-pin-coords');
+  const btnOpenGuide = document.getElementById('btn-open-guide-from-settings');
+
+  if (btnSettings) {
+    btnSettings.addEventListener('click', () => {
+      populateSettingsForm();
+      modal.classList.remove('hidden');
+    });
+  }
+
+  if (btnClose) {
+    btnClose.addEventListener('click', () => {
+      modal.classList.add('hidden');
+    });
+  }
+
+  if (btnOpenGuide) {
+    btnOpenGuide.addEventListener('click', () => {
+      modal.classList.add('hidden');
+      document.getElementById('guide-modal').classList.remove('hidden');
+    });
+  }
+
+  // Settings subnav tabs
+  document.querySelectorAll('.settings-tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.settings-tab-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.stab-content').forEach(c => {
+        c.classList.remove('active');
+        c.classList.add('hidden');
+      });
+      btn.classList.add('active');
+      const target = document.getElementById('stab-' + btn.dataset.stab);
+      if (target) {
+        target.classList.remove('hidden');
+        target.classList.add('active');
+      }
+    });
+  });
+
+  if (btnUseCoords) {
+    btnUseCoords.addEventListener('click', () => {
+      if (homeLat && homeLon) {
+        document.getElementById('cfg-def-lat').value = homeLat.toFixed(6);
+        document.getElementById('cfg-def-lon').value = homeLon.toFixed(6);
+        showToast('📍 Copied current pin coordinates');
+      } else {
+        alert('Set a pin on the map first.');
+      }
+    });
+  }
+
+  if (btnTestTg) {
+    btnTestTg.addEventListener('click', async () => {
+      const token = document.getElementById('cfg-tg-token').value.trim();
+      const chat = document.getElementById('cfg-tg-chat').value.trim();
+      const statusEl = document.getElementById('tg-test-status');
+
+      if (!token || !chat) {
+        statusEl.innerHTML = '<span style="color:var(--orange)">⚠️ Enter bot token & chat ID first</span>';
+        return;
+      }
+
+      statusEl.innerHTML = '<span style="color:var(--text-muted)">Testing connection…</span>';
+      try {
+        const res = await fetch(`${API_BASE}/api/telegram/test`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bot_token: token, chat_id: chat }),
+        });
+        const d = await res.json();
+        if (d.ok) {
+          statusEl.innerHTML = '<span style="color:var(--green)">✅ Success! Test message sent to your Telegram.</span>';
+        } else {
+          statusEl.innerHTML = `<span style="color:var(--red)">❌ Failed: ${d.error || 'Invalid token or chat ID'}</span>`;
+        }
+      } catch (err) {
+        statusEl.innerHTML = `<span style="color:var(--red)">❌ Network error: ${err.message}</span>`;
+      }
+    });
+  }
+
+  if (btnSave) {
+    btnSave.addEventListener('click', () => {
+      const modeVal = document.querySelector('input[name="cfg-adapter-mode"]:checked')?.value;
+      const settings = {
+        useMockAdapter: (modeVal === 'mock'),
+        sessionCookie: document.getElementById('cfg-cookie').value.trim(),
+        authToken: document.getElementById('cfg-token').value.trim(),
+        deviceId: document.getElementById('cfg-device-id').value.trim(),
+        sessionUuid: document.getElementById('cfg-session-uuid').value.trim(),
+        telegramBotToken: document.getElementById('cfg-tg-token').value.trim(),
+        telegramChatId: document.getElementById('cfg-tg-chat').value.trim(),
+        defaultLat: parseFloat(document.getElementById('cfg-def-lat').value) || null,
+        defaultLon: parseFloat(document.getElementById('cfg-def-lon').value) || null,
+        minDelaySeconds: parseFloat(document.getElementById('cfg-min-delay').value) || 1.5,
+        maxDelaySeconds: parseFloat(document.getElementById('cfg-max-delay').value) || 3.0,
+        maxRequestsPerMinute: parseInt(document.getElementById('cfg-max-rpm').value, 10) || 20,
+      };
+
+      saveUserSettings(settings);
+      modal.classList.add('hidden');
+    });
+  }
+
+  if (btnReset) {
+    btnReset.addEventListener('click', async () => {
+      if (!confirm('Reset all settings to server defaults?')) return;
+      localStorage.removeItem(USER_SETTINGS_KEY);
+      await seedSettingsFromServerDefaults();
+      populateSettingsForm();
+      updateAdapterBadge();
+      showToast('↺ Reset settings to server defaults');
+    });
+  }
+}
+
+function populateSettingsForm() {
+  const cfg = getUserSettings();
+  const mockRadio = document.querySelector(`input[name="cfg-adapter-mode"][value="${cfg.useMockAdapter ? 'mock' : 'live'}"]`);
+  if (mockRadio) mockRadio.checked = true;
+
+  document.getElementById('cfg-cookie').value = cfg.sessionCookie || '';
+  document.getElementById('cfg-token').value = cfg.authToken || '';
+  document.getElementById('cfg-device-id').value = cfg.deviceId || '';
+  document.getElementById('cfg-session-uuid').value = cfg.sessionUuid || '';
+  document.getElementById('cfg-tg-token').value = cfg.telegramBotToken || '';
+  document.getElementById('cfg-tg-chat').value = cfg.telegramChatId || '';
+  document.getElementById('cfg-def-lat').value = cfg.defaultLat || '';
+  document.getElementById('cfg-def-lon').value = cfg.defaultLon || '';
+  document.getElementById('cfg-min-delay').value = cfg.minDelaySeconds || 1.5;
+  document.getElementById('cfg-max-delay').value = cfg.maxDelaySeconds || 3.0;
+  document.getElementById('cfg-max-rpm').value = cfg.maxRequestsPerMinute || 20;
+  document.getElementById('tg-test-status').innerHTML = '';
+}
+
+async function seedSettingsFromServerDefaults() {
+  try {
+    const res = await fetch(`${API_BASE}/api/config/defaults`);
+    if (!res.ok) return;
+    const d = await res.json();
+    const defaults = {
+      useMockAdapter: d.use_mock_adapter || false,
+      sessionCookie: d.session_cookie || '',
+      authToken: d.auth_token || '',
+      deviceId: d.device_id || 'e404f0500c9f9a9c',
+      sessionUuid: d.session_uuid || '49533066-1615-4f6c-85ce-80a9db84f21d',
+      telegramBotToken: d.telegram_bot_token || '',
+      telegramChatId: d.telegram_chat_id || '',
+      defaultLat: d.default_lat || 28.643168,
+      defaultLon: d.default_lon || 77.047642,
+      minDelaySeconds: d.min_delay_seconds || 1.5,
+      maxDelaySeconds: d.max_delay_seconds || 3.0,
+      maxRequestsPerMinute: d.max_requests_per_minute || 20,
+    };
+    saveUserSettings(defaults);
+    return defaults;
+  } catch (e) {
+    console.debug('Could not seed config defaults:', e);
+  }
+}
+
+// ── Setup Guide Modal ─────────────────────────────────────
+function initGuideModal() {
+  const modal = document.getElementById('guide-modal');
+  const btnGuide = document.getElementById('btn-guide');
+  const btnClose = document.getElementById('btn-close-guide');
+
+  if (btnGuide) {
+    btnGuide.addEventListener('click', () => {
+      modal.classList.remove('hidden');
+    });
+  }
+
+  if (btnClose) {
+    btnClose.addEventListener('click', () => {
+      modal.classList.add('hidden');
+    });
+  }
+
+  // Guide tabs
+  document.querySelectorAll('.guide-tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.guide-tab-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.gtab-content').forEach(c => {
+        c.classList.remove('active');
+        c.classList.add('hidden');
+      });
+      btn.classList.add('active');
+      const target = document.getElementById('gtab-' + btn.dataset.gtab);
+      if (target) {
+        target.classList.remove('hidden');
+        target.classList.add('active');
+      }
+    });
+  });
+}
+
+// ── Health check & Initialization ─────────────────────────
 async function checkHealth() {
   try {
     const res = await fetch(`${API_BASE}/api/health`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const h = await res.json();
-    const badge = document.getElementById('adapter-badge');
-    badge.textContent = h.adapter === 'mock' ? 'MOCK' : 'LIVE';
-    badge.style.background = h.adapter === 'mock' ? '#ffd000' : '#22c55e';
-    badge.style.color = h.adapter === 'mock' ? '#000' : '#fff';
+
+    // Check if user has settings in localStorage; if not, seed from server defaults
+    let cfg = getUserSettings();
+    if (!cfg.sessionCookie && !cfg.useMockAdapter && !cfg.defaultLat) {
+      cfg = await seedSettingsFromServerDefaults() || {};
+    }
+
+    updateAdapterBadge();
     if (h.watch_mode_active) updateWatchUI(true);
-
-    if (h.default_radius_km) {
-      const radSelect = document.getElementById('radius');
-      if (radSelect) {
-        if (![...radSelect.options].some(o => parseFloat(o.value) === parseFloat(h.default_radius_km))) {
-          const opt = document.createElement('option');
-          opt.value = h.default_radius_km;
-          opt.textContent = `${h.default_radius_km} km`;
-          radSelect.appendChild(opt);
-        }
-        radSelect.value = String(h.default_radius_km);
-      }
-    }
-
-    if (h.default_block_km) {
-      const blockSelect = document.getElementById('block-size');
-      if (blockSelect) {
-        if (![...blockSelect.options].some(o => parseFloat(o.value) === parseFloat(h.default_block_km))) {
-          const opt = document.createElement('option');
-          opt.value = h.default_block_km;
-          opt.textContent = `${h.default_block_km} km`;
-          blockSelect.appendChild(opt);
-        }
-        blockSelect.value = String(h.default_block_km);
-      }
-    }
 
     const prodInput = document.getElementById('product-input');
     if (prodInput && !prodInput.value) {
-      prodInput.value = '566368';
+      prodInput.value = '561268';
     }
 
-    if (!homeLat && h.default_lat && h.default_lon) {
-      setHome(h.default_lat, h.default_lon);
-      map.setView([h.default_lat, h.default_lon], 13);
-      setStatus(`📍 Ready. Home pin centered from .env (${h.default_lat.toFixed(4)}, ${h.default_lon.toFixed(4)})`);
+    const initLat = cfg.defaultLat || h.default_lat || 28.643168;
+    const initLon = cfg.defaultLon || h.default_lon || 77.047642;
+
+    if (!homeLat) {
+      setHome(initLat, initLon);
+      map.setView([initLat, initLon], 13);
+      setStatus(`📍 Ready. Centered at (${initLat.toFixed(4)}, ${initLon.toFixed(4)})`);
     }
+
+    // Initialize sliders labels
+    onBlockSliderUpdate(getSelectedBlockKm());
+    onRadiusSliderUpdate(getSelectedRadiusKm());
+
   } catch (err) {
     setStatus('⚠️ Backend not reachable. Ensure the server is running on http://127.0.0.1:8000', 'orange');
   }
 }
 
+initSettingsModal();
+initGuideModal();
 checkHealth();
 
 // ── Load known stores on startup (FR7) ─────────────────────
@@ -987,10 +1602,3 @@ async function loadKnownStores() {
   }
 }
 loadKnownStores();
-
-// ── Default to Delhi (home) ───────────────────────────────
-setTimeout(() => {
-  if (!homeLat) {
-    setStatus('💡 Click the map or search a place to set your home location');
-  }
-}, 500);

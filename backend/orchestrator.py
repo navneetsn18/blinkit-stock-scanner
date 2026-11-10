@@ -55,6 +55,7 @@ class ScanOrchestrator:
         blocks: list,
         radius_km: float = 5.0,
         fast_rescan: bool = True,
+        user_config: Optional[dict] = None,
     ):
         self.scan_id = scan_id
         self.adapter = adapter
@@ -66,6 +67,9 @@ class ScanOrchestrator:
         self.blocks = blocks
         self.radius_km = radius_km
         self.fast_rescan = fast_rescan
+        self.user_config = user_config or {}
+        self.user_telegram_bot_token = self.user_config.get("telegram_bot_token")
+        self.user_telegram_chat_id = self.user_config.get("telegram_chat_id")
         self._paused = False
         self._stopped = False
         self._event_queue: asyncio.Queue = asyncio.Queue()
@@ -167,6 +171,8 @@ class ScanOrchestrator:
                                 lat=store["best_lat"],
                                 lon=store["best_lon"],
                                 price=res.price,
+                                bot_token=self.user_telegram_bot_token,
+                                chat_id=self.user_telegram_chat_id,
                             )
                             if self.mode == ScanMode.FIRST_HIT:
                                 final_status = "finished"
@@ -267,6 +273,8 @@ class ScanOrchestrator:
                         lat=block["center_lat"],
                         lon=block["center_lon"],
                         price=result.price,
+                        bot_token=self.user_telegram_bot_token,
+                        chat_id=self.user_telegram_chat_id,
                     )
 
                 update_data = {
@@ -399,6 +407,7 @@ async def create_and_start_scan(adapter, data: dict) -> str:
         blocks=blocks,
         radius_km=radius_km,
         fast_rescan=data.get("fast_rescan", True),
+        user_config=data.get("user_config"),
     )
     _active_scans[scan_id] = orch
     await orch.start()

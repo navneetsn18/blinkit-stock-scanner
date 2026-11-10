@@ -56,6 +56,7 @@ class TestBlinkitComponents(unittest.TestCase):
     def test_mock_adapter_not_serviceable(self):
         async def _run():
             adapter = MockAdapter()
+            adapter._error_rate = 0.0
             res = await adapter.check(0.0, 0.0, "milk")
             self.assertEqual(res.status, BlockStatus.NOT_SERVICEABLE)
         asyncio.run(_run())

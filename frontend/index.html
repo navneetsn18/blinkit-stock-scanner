@@ -10,13 +10,28 @@
 <body>
   <!-- TOP BAR -->
   <div id="topbar">
-    <div id="search-bar">
-      <input id="place-search" type="text" placeholder="🔍 Search a place (e.g. Lajpat Nagar)" autocomplete="off" />
-      <button id="btn-my-location" title="Use my current location">📍</button>
+    <div id="search-section">
+      <div id="search-bar">
+        <input id="place-search" type="text" placeholder="🔍 Search place or coords (e.g. Lajpat Nagar or 28.643, 77.047)" autocomplete="off" />
+        <button id="btn-clear-search" class="btn-icon-clear hidden" title="Clear search">✕</button>
+        <button id="btn-my-location" title="Use my current GPS location">📍</button>
+      </div>
+      <!-- Autocomplete Dropdown -->
+      <div id="place-suggestions" class="suggestions-dropdown hidden"></div>
+      <!-- Quick Hub Chips -->
+      <div id="quick-hubs">
+        <span class="hub-pill" data-lat="28.6315" data-lon="77.2167" data-name="Connaught Place">Connaught Place</span>
+        <span class="hub-pill" data-lat="28.5676" data-lon="77.2432" data-name="Lajpat Nagar">Lajpat Nagar</span>
+        <span class="hub-pill" data-lat="28.6289" data-lon="77.0784" data-name="Janakpuri">Janakpuri</span>
+        <span class="hub-pill" data-lat="28.4986" data-lon="77.0878" data-name="CyberHub">Gurgaon CyberHub</span>
+        <span class="hub-pill" data-lat="28.6280" data-lon="77.3649" data-name="Noida Sec 62">Noida Sec 62</span>
+      </div>
     </div>
     <div id="topbar-right">
+      <button id="btn-guide" class="btn-topbar" title="Step-by-step setup guide">📖 Guide</button>
+      <button id="btn-settings" class="btn-topbar" title="Settings & .env in browser">⚙️ Settings</button>
       <span id="adapter-badge">MOCK</span>
-      <button id="btn-history" title="Scan history">🕐</button>
+      <button id="btn-history" class="btn-topbar" title="Scan history">🕐</button>
     </div>
   </div>
 
@@ -62,25 +77,39 @@
           <span>⚡ Fast rescan (check known dark stores first)</span>
         </label>
       </div>
-      <div class="form-row">
-        <div class="form-group half">
-          <label>Block size (km)</label>
-          <select id="block-size">
-            <option value="1.0">1.0 km</option>
-            <option value="1.5" selected>1.5 km (default)</option>
-            <option value="2.0">2.0 km</option>
-          </select>
+
+      <!-- SLIDERS SECTION -->
+      <div class="slider-box" id="block-slider-box">
+        <div class="slider-header">
+          <span class="slider-label">Resolution / Block Size:</span>
+          <span class="slider-value"><b id="block-val-label">1.0 km</b> <span id="block-desc-label" class="badge-subtle">Balanced</span></span>
         </div>
-        <div class="form-group half" id="radius-group">
-          <label>Max radius (km)</label>
-          <select id="radius">
-            <option value="3">3 km</option>
-            <option value="5" selected>5 km (default)</option>
-            <option value="8">8 km</option>
-            <option value="12">12 km</option>
-          </select>
+        <input type="range" id="block-slider" min="0.1" max="5.0" step="0.1" value="1.0" />
+        <div class="slider-presets">
+          <button type="button" class="preset-btn" data-slider="block" data-val="0.1">100m</button>
+          <button type="button" class="preset-btn" data-slider="block" data-val="0.25">250m</button>
+          <button type="button" class="preset-btn" data-slider="block" data-val="0.5">500m</button>
+          <button type="button" class="preset-btn active" data-slider="block" data-val="1.0">1.0km</button>
+          <button type="button" class="preset-btn" data-slider="block" data-val="1.5">1.5km</button>
+          <button type="button" class="preset-btn" data-slider="block" data-val="2.0">2.0km</button>
         </div>
       </div>
+
+      <div class="slider-box" id="radius-slider-box">
+        <div class="slider-header">
+          <span class="slider-label">Scan Radius:</span>
+          <span class="slider-value"><b id="radius-val-label">5.0 km</b> <span id="blocks-est-label" class="badge-subtle">~19 blocks (~28s)</span></span>
+        </div>
+        <input type="range" id="radius-slider" min="0.5" max="25.0" step="0.5" value="5.0" />
+        <div class="slider-presets">
+          <button type="button" class="preset-btn" data-slider="radius" data-val="2.0">2km</button>
+          <button type="button" class="preset-btn active" data-slider="radius" data-val="5.0">5km</button>
+          <button type="button" class="preset-btn" data-slider="radius" data-val="10.0">10km</button>
+          <button type="button" class="preset-btn" data-slider="radius" data-val="15.0">15km</button>
+          <button type="button" class="preset-btn" data-slider="radius" data-val="20.0">20km</button>
+        </div>
+      </div>
+
       <!-- CUSTOM AREA NOTIFICATION CARD -->
       <div id="custom-area-card" class="area-card hidden">
         <div class="area-card-header">
@@ -89,7 +118,8 @@
         </div>
         <div id="custom-area-details" class="area-card-body"></div>
       </div>
-      <div class="form-group">
+
+      <div class="form-group" style="margin-top:10px">
         <label>Mode</label>
         <div class="radio-group">
           <label><input type="radio" name="mode" value="first_hit" checked /> Stop at first hit</label>
@@ -130,8 +160,11 @@
 
       <!-- HOME LOCATION INFO -->
       <div id="home-info">
-        <span>📌 Home: </span>
-        <span id="home-coords">Click the map to set location</span>
+        <div class="home-info-row">
+          <span>📌 <b>Home:</b></span>
+          <span id="home-address">Click map or search place</span>
+        </div>
+        <div id="home-coords" class="coords-pill">28.643168, 77.047642</div>
       </div>
     </div>
 
@@ -156,6 +189,217 @@
     </div>
   </div>
 
+  <!-- SETTINGS MODAL -->
+  <div id="settings-modal" class="modal hidden">
+    <div class="modal-content modal-lg">
+      <div class="modal-header">
+        <h2>⚙️ Configuration & User Settings</h2>
+        <button id="btn-close-settings" class="btn-close">✕</button>
+      </div>
+      <div class="modal-subnav">
+        <button class="settings-tab-btn active" data-stab="blinkit">🍪 Blinkit API</button>
+        <button class="settings-tab-btn" data-stab="telegram">🤖 Telegram Alerts</button>
+        <button class="settings-tab-btn" data-stab="advanced">⚙️ Location & Delays</button>
+      </div>
+
+      <!-- BLINKIT TAB -->
+      <div id="stab-blinkit" class="stab-content active">
+        <div class="settings-banner">
+          <span>💡 <b>Personal Mode:</b> Settings are securely saved in your browser's local storage. Each user can configure their own cookies or toggle Mock mode.</span>
+          <button type="button" id="btn-open-guide-from-settings" class="btn-xs-accent">📖 View Extraction Guide</button>
+        </div>
+
+        <div class="form-group">
+          <label>Adapter Mode</label>
+          <div class="radio-pill-group">
+            <label class="radio-pill">
+              <input type="radio" name="cfg-adapter-mode" value="live" checked />
+              <span>🟢 Real Blinkit API (Live Delivery)</span>
+            </label>
+            <label class="radio-pill">
+              <input type="radio" name="cfg-adapter-mode" value="mock" />
+              <span>🟡 Mock Adapter (Test Delhi Stores)</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Blinkit Session Cookie <span class="label-sub">(Captures `_cfuvid`, `gr_1_lat`, `gr_1_lon`, tokens)</span></label>
+          <textarea id="cfg-cookie" rows="4" placeholder="Paste full Cookie header from Chrome DevTools: gr_1_deviceId=...; _cfuvid=...; gr_1_lat=28.64; gr_1_lon=77.04;"></textarea>
+          <span class="input-hint">Required for live Blinkit layout requests. See the Guide for step-by-step instructions.</span>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group half">
+            <label>Auth Token <span class="label-sub">(Optional auth_key)</span></label>
+            <input id="cfg-token" type="text" placeholder="e.g. c761ec3633c22af..." />
+          </div>
+          <div class="form-group half">
+            <label>Device ID</label>
+            <input id="cfg-device-id" type="text" placeholder="e.g. e404f0500c9f9a9c" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Session UUID</label>
+          <input id="cfg-session-uuid" type="text" placeholder="e.g. 49533066-1615-4f6c-85ce-80a9db84f21d" />
+        </div>
+      </div>
+
+      <!-- TELEGRAM TAB -->
+      <div id="stab-telegram" class="stab-content hidden">
+        <p class="section-desc">Get instant notifications on your phone whenever an out-of-stock item is found in a nearby dark store.</p>
+        <div class="form-group">
+          <label>Telegram Bot Token</label>
+          <input id="cfg-tg-token" type="password" placeholder="e.g. 123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ" />
+          <span class="input-hint">Created via Telegram's @BotFather</span>
+        </div>
+        <div class="form-group">
+          <label>Telegram Chat ID</label>
+          <input id="cfg-tg-chat" type="text" placeholder="e.g. 987654321" />
+          <span class="input-hint">Your numeric ID from @userinfobot</span>
+        </div>
+        <div class="tg-test-row">
+          <button type="button" id="btn-test-tg-settings" class="btn-secondary">⚡ Test Telegram Connection</button>
+          <span id="tg-test-status"></span>
+        </div>
+      </div>
+
+      <!-- ADVANCED TAB -->
+      <div id="stab-advanced" class="stab-content hidden">
+        <div class="form-row">
+          <div class="form-group half">
+            <label>Default Home Latitude</label>
+            <input id="cfg-def-lat" type="number" step="0.000001" placeholder="28.643168" />
+          </div>
+          <div class="form-group half">
+            <label>Default Home Longitude</label>
+            <input id="cfg-def-lon" type="number" step="0.000001" placeholder="77.047642" />
+          </div>
+        </div>
+        <button type="button" id="btn-use-pin-coords" class="btn-xs" style="margin-bottom:14px">📍 Use current map pin coordinates</button>
+
+        <div class="form-row">
+          <div class="form-group half">
+            <label>Min Delay between blocks (sec)</label>
+            <input id="cfg-min-delay" type="number" step="0.1" value="1.5" />
+          </div>
+          <div class="form-group half">
+            <label>Max Delay (sec)</label>
+            <input id="cfg-max-delay" type="number" step="0.1" value="3.0" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Max Requests Per Minute</label>
+          <input id="cfg-max-rpm" type="number" value="20" />
+          <span class="input-hint">Prevents Cloudflare rate limiting / CAPTCHA challenge. Default: 20</span>
+        </div>
+      </div>
+
+      <!-- MODAL FOOTER -->
+      <div class="modal-footer">
+        <button id="btn-reset-settings" class="btn-secondary">↺ Reset Defaults</button>
+        <button id="btn-save-settings" class="btn-primary">💾 Save to Browser</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SETUP GUIDE MODAL -->
+  <div id="guide-modal" class="modal hidden">
+    <div class="modal-content modal-lg">
+      <div class="modal-header">
+        <h2>📖 Blinkit Scanner Setup Guide</h2>
+        <button id="btn-close-guide" class="btn-close">✕</button>
+      </div>
+      <div class="modal-subnav">
+        <button class="guide-tab-btn active" data-gtab="g-blinkit">🍪 1. Blinkit Cookies</button>
+        <button class="guide-tab-btn" data-gtab="g-telegram">🤖 2. Telegram Alerts</button>
+        <button class="guide-tab-btn" data-gtab="g-sliders">📐 3. Sliders & Resolution</button>
+      </div>
+
+      <!-- GUIDE TAB 1 -->
+      <div id="gtab-g-blinkit" class="gtab-content active">
+        <h3>How to capture Blinkit Cookie in 60 seconds:</h3>
+        <ol class="guide-steps">
+          <li>
+            <b>Open Blinkit in your browser:</b> Go to <a href="https://blinkit.com" target="_blank" style="color:var(--accent)">blinkit.com</a> and sign in with your phone number. Set your delivery location.
+          </li>
+          <li>
+            <b>Open Developer Tools:</b> Press <kbd>F12</kbd> (or <kbd>Cmd</kbd> + <kbd>Option</kbd> + <kbd>I</kbd> on Mac). Switch to the <b>Network</b> tab.
+          </li>
+          <li>
+            <b>Filter requests:</b> In the filter box at the top of Network tab, type <code>layout</code> or <code>product</code>.
+          </li>
+          <li>
+            <b>Refresh or click a product:</b> Click any item on the Blinkit page. You will see requests like <code>product/{id}</code> or <code>search?q=...</code>.
+          </li>
+          <li>
+            <b>Copy the Cookie header:</b> Click that request, scroll down to the <b>Request Headers</b> section, right-click the <code>Cookie:</code> line and select <b>Copy value</b>.
+          </li>
+          <li>
+            <b>Paste into Settings:</b> Click <b>⚙️ Settings</b> in this scanner app and paste it into the <b>Session Cookie</b> field. Click <b>Save</b>!
+          </li>
+        </ol>
+        <div class="guide-tip">
+          <b>Why is this needed?</b> Blinkit uses Cloudflare and geo-cookies (`gr_1_lat`, `gr_1_lon`, `_cfuvid`) to route to real local dark stores. This scanner impersonates a genuine browser fingerprint with your session so you get 100% authentic stock status!
+        </div>
+      </div>
+
+      <!-- GUIDE TAB 2 -->
+      <div id="gtab-g-telegram" class="gtab-content hidden">
+        <h3>How to get free instant Telegram alerts:</h3>
+        <ol class="guide-steps">
+          <li>
+            <b>Create a Telegram Bot:</b> In Telegram, search for <code>@BotFather</code>. Send <code>/newbot</code> and follow the prompts. Copy the <b>HTTP API Token</b> (looks like <code>7123456789:AAH...</code>).
+          </li>
+          <li>
+            <b>Get your Chat ID:</b> Search for <code>@userinfobot</code> in Telegram. Click <b>Start</b>. It will reply with your numeric <b>Id</b> (e.g. <code>987654321</code>).
+          </li>
+          <li>
+            <b>Send your bot a message:</b> Open your newly created bot in Telegram and press <b>Start</b> so it has permission to message you.
+          </li>
+          <li>
+            <b>Test & Save:</b> Paste the Token and Chat ID into <b>⚙️ Settings &gt; Telegram Alerts</b>, and click <b>⚡ Test Telegram Connection</b>. You will receive an instant test alert!
+          </li>
+        </ol>
+      </div>
+
+      <!-- GUIDE TAB 3 -->
+      <div id="gtab-g-sliders" class="gtab-content hidden">
+        <h3>Choosing the Best Resolution & Sliders:</h3>
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th>Block Size</th>
+              <th>Best Used For</th>
+              <th>Scan Speed</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><b>100 m - 250 m</b></td>
+              <td>Deep street-by-street searches in dense metro areas to find exact store boundary fences.</td>
+              <td>High block count (takes longer)</td>
+            </tr>
+            <tr>
+              <td><b>500 m - 1.0 km</b></td>
+              <td><b>Recommended standard:</b> perfect balance between dark store coverage and speed.</td>
+              <td>Fast (~15-30 seconds)</td>
+            </tr>
+            <tr>
+              <td><b>1.5 km - 2.0 km</b></td>
+              <td>Broad scans covering entire districts or multiple cities (Delhi, Gurgaon, Noida).</td>
+              <td>Ultra-fast (~5-10 seconds)</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="guide-tip">
+          <b>Mark Search Area Tool:</b> You can also click <b>📐 Mark Search Area</b> on the map and drag a rectangle over your specific target neighborhood. The scanner will automatically divide only that box into chunks!
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- HISTORY MODAL -->
   <div id="history-modal" class="modal hidden">
     <div class="modal-content">
@@ -166,6 +410,9 @@
       <div id="history-list"></div>
     </div>
   </div>
+
+  <!-- TOAST NOTIFICATION -->
+  <div id="toast" class="toast hidden"></div>
 
   <!-- BREAKER NOTIFICATION -->
   <div id="breaker-banner" class="hidden">
