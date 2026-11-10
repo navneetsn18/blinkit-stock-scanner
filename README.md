@@ -63,8 +63,9 @@ cd backend
 ### **Phase 4: Mobile-First Interactive Map UI**
 - Leaflet.js with dark-mode OpenStreetMap tiles.
 - Click to set home pin 🏠 with real-time radius circle rendering.
-- Live block pulse animations (green = in stock, red = out of stock, grey = not serviceable).
-- Ranked results list with distance, price, and one-click **Google Maps navigation links**.
+- **📐 Mark Search Area Tool**: Click and drag directly on the map to define custom rectangular search zones; automatically divided into small scanning chunks.
+- Live block pulse animations (green = in stock, red = not found / out of stock, gold = scanning).
+- Ranked results list with product name, distance, price, and one-click **Google Maps navigation links**.
 
 ### **Phase 5: Cache, Watch Mode & Telegram Alerts**
 - **FR9 Fast Rescan**: Checks known dark stores' centroids first before running the full block grid (finishes in seconds).
@@ -73,8 +74,8 @@ cd backend
 - **History Modal**: Replays past scans with a single click.
 
 ### **Phase 6: Hardening & Testing**
-- Structured `.env` configuration with sanitized loading.
-- 10 comprehensive unit and integration tests passing (`python3 -m unittest tests/test_components.py`).
+- Structured `.env` configuration with sanitized loading across root and backend directories.
+- 18 comprehensive unit and integration tests passing (`python3 -m unittest discover tests`).
 - Circuit breaker auto-pauses when repeated 403/429 responses are encountered.
 
 ---
@@ -82,6 +83,12 @@ cd backend
 ## ⚙️ Configuration (`.env`)
 
 ```ini
+# --- Home Location ---
+DEFAULT_LAT=28.6431676
+DEFAULT_LON=77.0476425
+DEFAULT_RADIUS_KM=5.0
+DEFAULT_BLOCK_KM=1.5
+
 # --- Real Blinkit Settings ---
 BLINKIT_BASE_URL=https://blinkit.com
 BLINKIT_AUTH_TOKEN=your_token_here
@@ -104,6 +111,6 @@ MAX_DELAY_SECONDS=3.0
 
 ```bash
 cd backend
-.venv/bin/python3 -m unittest tests/test_components.py
+.venv/bin/python3 -m unittest discover tests
 ```
-*(Runs geo tests, MockAdapter, circuit breaker transitions, store centroid clustering, and Blinkit contract parser).*
+*(Runs geo bounds tests, MockAdapter, circuit breaker transitions, store centroid clustering, and Blinkit contract parser).*
